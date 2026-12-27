@@ -1,0 +1,620 @@
+// 案件、材料和节点图都是本机文件；这里只管读写，不管界面和协议。
+import { createHash } from 'node:crypto';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { crc32, openZip } from './archive.mjs';
+import { labels, openDocx, rows, yellowList } from './docx.mjs';
+import { fixPath, isCut } from './names.mjs';
+
+const HOME = process.env.LAWYERBENCH_HOME || homedir();
+const CASES = join(HOME, '律师工作台'); // 新案件默认建在这里
+const LIST = join(HOME, '.lawyerbench', '案件列表.json'); // 只记各案件的文件夹路径
+const GRAPHS = join(HOME, '.lawyerbench', '节点图'); // 用户存下来重复用的图
+const SETTINGS = join(HOME, '.lawyerbench', '设置.json');
+const CASE_FILE = '案件.json';
+const OLD_FILE = '案件（换图前）.json';
+export const KINDS = ['材料', '模板', '指引'];
+export const INBOX = '待分类'; // 导入的文件先放在这里，模型分好类再挪进上面三个
+export const DOCS = '文书';
+// 案件文件夹里由工作台自己写的东西，不当作可导入的材料。
+const SCANS = '.识别'; // 本地识别过的文字
+const COPIES = '.写出'; // 每份文书刚写出时的样子，用来看律师改了哪里
+const OWN = [INBOX, ...KINDS, DOCS, SCANS, COPIES, CASE_FILE, OLD_FILE, 'AGENTS.md', 'CLAUDE.md'];
+
+export const nfc = (s) => String(s ?? '').normalize('NFC').trim();
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// 先写旁边再换名，中途断掉也不会留下半个文件。Windows 上杀毒或同步软件可能正占着文件，稍等再试。
+export function moveInto(tmp, path) {
+  try {
+    rename(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+}
+function rename(from, to) {
+  for (let i = 0; ; i++) {
+    try {
+      return renameSync(from, to);
+    } catch (e) {
+      if (i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e;
+      pause(50 * (i + 1));
+    }
+  }
+}
+function writeJson(path, data) {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+  moveInto(tmp, path);
+}
+
+// 每个对话、每个子 agent 都有自己的服务进程，所以改文件前要在磁盘上占位，占到后再读。
+// 正常只占几毫秒；占了十秒还在，就是上一个进程中途没了。
+function locked(path, work) {
+  mkdirSync(dirname(path), { recursive: true });
+  const lock = join(dirname(path), `.${basename(path)}.lock`);
+  for (let i = 0; ; i++) {
+    try {
+      closeSync(openSync(lock, 'wx'));
+      break;
+    } catch (e) {
+      // Windows 上别人刚删掉占位时，会短暂报 EPERM
+      if (!['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i > 600) throw e;
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 10000) rmSync(lock, { force: true });
+      } catch { /* 刚好被放开了 */ }
+      pause(20);
+    }
+  }
+  try {
+    return work();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+// 用户和模型给的路径可能带引号或 ~。服务自己的当前目录没有意义，所以只收完整路径。
+function fullPath(input) {
+  const path = String(input ?? '').trim().replace(/^(["'])(.*)\1$/, '$2').replace(/^~(?=$|[\\/])/, () => homedir());
+  if (!isAbsolute(path)) throw new Error(`请给完整路径，不能是「${path}」`);
+  return resolve(path);
+}
+
+// Windows 不许这些字符和名字，Mac 上也照办，文件夹才能两边拷来拷去。
+export function fileName(name) {
+  const safe = nfc(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+|[. ]+$/g, '');
+  if (!safe) throw new Error('名称不能为空');
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe) ? `_${safe}` : safe;
+}
+
+// ---- 设置 ----
+
+// 扫描件怎么读。额度是跟着律师的账号走的，所以全部案件共用一个设置。
+export const SCAN_MODES = ['模型看图', '本地优先', '只用本地'];
+export function scanMode() {
+  const { scans, local_ocr } = existsSync(SETTINGS) ? readJson(SETTINGS) : {};
+  return SCAN_MODES.includes(scans) ? scans : SCAN_MODES[local_ocr ? 2 : 0]; // 0.3.0 只记了 local_ocr
+}
+export function setScanMode(scans) {
+  if (!SCAN_MODES.includes(scans)) throw new Error(`扫描件的读法只能是：${SCAN_MODES.join('、')}`);
+  writeJson(SETTINGS, { scans });
+}
+// 客户端自己能打开电脑上的文件，工作台拦不全，所以「只用本地」时每次都交代，也不说文件夹在哪。
+export const LOCAL_ONLY = '扫描件设的是「只用本地」：律师不让把图片交给模型。只用工作台给的文字，不要用看图、截图、命令行等别的办法打开案件里的图片和扫描件；看不清的请律师对照原件。';
+export const where = (c, file = '') => (scanMode() === '只用本地' ? file : join(c.folder, ...file.split('/')));
+// 用本地识别时要的：结果存在哪，这一次认到几点为止（客户端等一个工具通常不超过一分钟），认不清的页能不能交给模型看图。
+export function ocrFor(c) {
+  const mode = scanMode();
+  return mode === '模型看图' ? null : { dir: join(c.folder, SCANS), until: Date.now() + 25000, fallback: mode === '本地优先' };
+}
+// 核对原文、搜索时用本机识别的字，不花额度，三种读法都一样；准不准把图给模型仍照设置。
+export const localText = (c) => ({ dir: join(c.folder, SCANS), until: Date.now() + 25000, fallback: scanMode() !== '只用本地' });
+// 本地优先时，有哪几页把图片交给过模型。
+export function sentPages(c) {
+  const dir = join(c.folder, SCANS);
+  if (!existsSync(dir)) return [];
+  return [...new Set(readdirSync(dir).filter((f) => f.endsWith('.seen')).map((f) => readFileSync(join(dir, f), 'utf8').replace(/^(.*?)(?= 第\d+页$|$)/, fixPath)))].sort();
+}
+
+// 导入后试读的结果，见 intake.mjs。几个对话可能同时在读，所以并进去，不整份覆盖。
+const probePath = (folder) => join(folder, SCANS, '试读.json');
+export const probesOf = (folder) => (existsSync(probePath(folder)) ? readJson(probePath(folder)) : {});
+export const keepProbes = (folder, more) => locked(probePath(folder), () => writeJson(probePath(folder), { ...probesOf(folder), ...more }));
+
+// ---- 案件 ----
+
+const folders = () => (existsSync(LIST) ? readJson(LIST) : []);
+
+// 案件文件夹，和各案件导入过的文件夹。
+export const caseFolders = () => folders().flatMap((folder) => {
+  try {
+    return [folder, ...(readJson(join(folder, CASE_FILE)).sources ?? [])];
+  } catch {
+    return [folder];
+  }
+});
+
+// 0.3 的案件事实长表：只留律师定过的，其余的写文书时重新回原件找。
+const fromFacts = (facts) => facts.filter((f) => f.source?.startsWith('律师')).map(({ name, value, source, was = [] }) => (
+  { name, value, on: /\d{4}-\d\d-\d\d/.exec(source)?.[0] ?? '', was: was.map((o) => o.value ?? o) }));
+
+// 一个案件读不出来，不影响其他案件。
+export function loadCases() {
+  const cases = [];
+  const broken = [];
+  for (const folder of folders()) {
+    try {
+      const { name, modules, facts = [], notes = [], sources = [], decided = fromFacts(facts), ...rest } = readJson(join(folder, CASE_FILE));
+      cases.push({ ...rest, name: nfc(name), folder, decided, notes, sources, modules: checkModules(modules, folder) });
+    } catch (e) {
+      broken.push({ folder, error: e.code === 'ENOENT' ? '找不到了，可能被移走或删除' : `${CASE_FILE} 读不出来：${e.message}` });
+    }
+  }
+  return { cases, broken };
+}
+
+export function findCase(name) {
+  const { cases } = loadCases();
+  const want = nfc(name);
+  const exact = cases.filter((c) => c.name === want);
+  const found = exact.length ? exact : cases.filter((c) => want && c.name.includes(want));
+  if (found.length === 1) return found[0];
+  throw new Error(cases.length ? `请指明案件：${cases.map((c) => c.name).join('、')}` : '还没有案件，先新建一个。');
+}
+
+// 节点的状态和标黄是照 Word 现算的，不存。
+const saveCase = ({ folder, modules, ...rest }) => {
+  writeJson(join(folder, CASE_FILE), { version: 1, ...rest, modules: modules.map((m) => ({ ...m, nodes: m.nodes.map(({ state, yellow, ...n }) => n) })) });
+  guide(folder, rest.name);
+};
+
+// 在这个文件夹里新开的对话，靠它知道这是哪个案件、先读什么。Codex 读 AGENTS.md，Claude 读 CLAUDE.md。律师改过的不动；还是旧版本写的就换成新的。
+const OLD_GUIDES = ['32bc7a984cba', 'ca6b3f751a2a']; // 0.3.1、0.3.3 写的，去掉案件名后的哈希
+function guide(folder, name) {
+  const texts = {
+    'AGENTS.md': `这个文件夹是律师工作台里的案件「${name}」。进度、每份文书的依据和律师交代过的要求都存在案件里，不靠对话记忆。
+
+- 办这个案件的事之前，先调 case_overview（case 写「${name}」）读总览，就能接着做。
+- 律师提出以后都要照办的要求，用 case_overview 的 note 记下；律师定下某项信息以哪个为准，用 decide 记下。
+- 律师问某个值从哪来，用 read_file 读那份文书，末尾列着依据。
+- 律师只说「接着办」「继续」的，先汇报进度、标黄项和等律师定的事，再问要不要写下一份，等答复再写。
+- 律师说「下一步」或要改某份文书时，派一个不带对话历史的子 agent 去写；派不了就在当前对话里写。
+- 案件.json 和 文书/ 只用律师工作台的工具写；材料、指引用 read_file 读，不直接打开图片和扫描件。
+`,
+    'CLAUDE.md': '@AGENTS.md\n',
+  };
+  for (const [file, text] of Object.entries(texts)) {
+    const path = join(folder, file);
+    if (!existsSync(path) || OLD_GUIDES.includes(createHash('sha256').update(readFileSync(path, 'utf8').replaceAll(name, '')).digest('hex').slice(0, 12))) writeFileSync(path, text);
+  }
+}
+
+export function updateCase(name, change) {
+  const { folder, name: exact } = findCase(name);
+  return locked(join(folder, CASE_FILE), () => {
+    const c = findCase(exact);
+    const result = change(c);
+    saveCase(c);
+    return result;
+  });
+}
+
+// 换图会丢掉进度时，先把原来的留一份在旁边。
+export const keepOld = (c) => copyFileSync(join(c.folder, CASE_FILE), join(c.folder, OLD_FILE));
+
+export const createCase = (name, folderInput) => locked(LIST, () => {
+  const title = nfc(name);
+  if (!title) throw new Error('案件名称不能为空');
+  const folder = folderInput ? fullPath(folderInput) : join(CASES, fileName(title));
+  const known = folders();
+  const file = join(folder, CASE_FILE);
+  const opened = existsSync(file);
+  if (opened && known.includes(folder)) throw new Error(`这个文件夹已经是案件「${readJson(file).name}」：${folder}`);
+  const c = opened ? { ...readJson(file), folder } : { name: title, folder, modules: [], sources: [] };
+  if (loadCases().cases.some((x) => x.name === nfc(c.name))) throw new Error(`已有叫「${c.name}」的案件`);
+  if (opened) checkModules(c.modules, folder);
+  for (const kind of KINDS) mkdirSync(join(folder, kind), { recursive: true });
+  if (!opened) saveCase(c);
+  guide(folder, c.name);
+  writeJson(LIST, [...known.filter((x) => x !== folder), folder]);
+  return { case: c, opened };
+});
+
+// ---- 导入 ----
+
+const JUNK = /^(\.|~\$|thumbs\.db$|desktop\.ini$|__MACOSX$)/i;
+
+// 列出文件夹里的全部文件，路径一律用 / 分隔。快捷链接不跟，免得绕出去。
+function walk(root, skip = []) {
+  const out = [];
+  const visit = (dir, prefix) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if (JUNK.test(e.name) || skip.includes(path)) continue;
+      if (e.isDirectory()) visit(path, `${prefix}${e.name}/`);
+      else if (e.isFile()) out.push({ name: prefix + e.name, path });
+    }
+  };
+  visit(root, '');
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
+}
+
+export const caseFiles = (c, kind) => {
+  const dir = join(c.folder, kind);
+  return existsSync(dir) ? walk(dir) : [];
+};
+export const countFiles = (c) => Object.fromEntries([...KINDS, INBOX].map((kind) => [kind, caseFiles(c, kind).length]).filter(([kind, n]) => n || kind !== INBOX));
+
+export const inside = (path, dir) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
+
+// 压缩包里的文件，名字照能存进 Windows 的改。
+const zipped = (path) => openZip(path).filter((e) => !e.name.split('/').some((part) => JUNK.test(part)))
+  .map((e) => ({ ...e, name: e.name.split('/').map((part) => fileName(part.replace(/^[. ]+$/, '_'))).join('/') }));
+
+// 来源可以是一个文件夹，也可以是几个文件、压缩包。乱码的名字改回正常的；正常的那个名字已经有了，就不去占。
+function listSources(c, inputs) {
+  const paths = [...new Set(inputs.map(fullPath))];
+  const entries = paths.flatMap((source) => {
+    if (!existsSync(source)) throw new Error(`找不到：${source}`);
+    if (inside(resolve(HOME), source)) throw new Error(`范围太大，请给具体的文件夹：${source}`);
+    if ([INBOX, ...KINDS].some((kind) => inside(source, join(c.folder, kind)))) throw new Error('这些文件已经在案件里了');
+    if (!statSync(source).isDirectory()) {
+      if (/\.zip$/i.test(source)) return zipped(source);
+      if (/\.(rar|7z|tar|gz|tgz)$/i.test(source)) throw new Error(`只能直接收 .zip，这个请先解压再导入：${source}`);
+      return [{ name: basename(source), path: source }];
+    }
+    // 案件文件夹本身也可以是来源（文件原本就放在里面），这时略过工作台自己的。
+    return walk(source, source === c.folder ? OWN.map((name) => join(source, name)) : [c.folder]);
+  });
+  const taken = new Set(entries.map((e) => nfc(e.name)));
+  for (const e of entries) {
+    const good = fixPath(e.name);
+    if (good === e.name || taken.has(nfc(good))) continue;
+    e.cut = isCut(e.name);
+    e.fixed = true;
+    e.name = good;
+    taken.add(nfc(good));
+  }
+  const names = entries.map((e) => nfc(e.name));
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  if (twice) throw new Error(`几个来源里都有「${twice}」，请分开导入`);
+  return entries;
+}
+
+// 分出新文件、案件里已有的、和案件里同名但内容不同的。
+// 按文件名和内容认，所以在三类之间挪过、或换个来源再给一次，都不会重复导入。
+function survey(c, entries) {
+  const byName = new Map();
+  const byPath = new Set();
+  const all = [];
+  for (const kind of [INBOX, ...KINDS]) {
+    for (const f of caseFiles(c, kind)) {
+      const key = nfc(basename(f.path));
+      byName.set(key, [...(byName.get(key) ?? []), f.path]);
+      byPath.add(nfc(f.name));
+      all.push(f);
+    }
+  }
+  const result = { fresh: [], same: [], changed: [] };
+  for (const e of entries) {
+    const had = byName.get(nfc(basename(e.name))) ?? [];
+    if (had.some((path) => sameAs(e, path)) || (e.cut && all.some((f) => completed(e.name, f.name) && sameAs(e, f.path)))) result.same.push(e);
+    else result[byPath.has(nfc(e.name)) ? 'changed' : 'fresh'].push(e);
+  }
+  return result;
+}
+
+// 只记文件夹；已被包在别的来源里的不重复记。
+function rememberSources(c, inputs) {
+  const dirs = inputs.map(fullPath).filter((p) => p !== c.folder && statSync(p).isDirectory());
+  if (dirs.every((d) => c.sources.some((s) => inside(d, s)))) return;
+  updateCase(c.name, (now) => {
+    for (const d of dirs) {
+      if (!now.sources.some((s) => inside(d, s))) now.sources = [...now.sources.filter((s) => !inside(s, d)), d];
+    }
+  });
+}
+
+// 压缩包里的，照包里记的大小和校验码比，不用解开。
+const sameAs = (e, path) => (e.path ? sameContent(e.path, path) : statSync(path).size === e.size && crc32(readFileSync(path)) === e.crc);
+
+function sameContent(a, b) {
+  const [s, t] = [statSync(a), statSync(b)];
+  if (s.size !== t.size) return false;
+  if (Math.abs(s.mtimeMs - t.mtimeMs) < 1) return true; // 复制时带上了修改时间，不必每次重读
+  const fds = [];
+  try {
+    for (const path of [a, b]) fds.push(openSync(path, 'r'));
+    const [x, y] = [Buffer.alloc(1 << 20), Buffer.alloc(1 << 20)];
+    for (;;) {
+      const n = readSync(fds[0], x, 0, x.length, null);
+      const m = readSync(fds[1], y, 0, y.length, null);
+      if (n !== m || !x.subarray(0, n).equals(y.subarray(0, m))) return false;
+      if (!n) return true;
+    }
+  } finally {
+    fds.forEach((fd) => closeSync(fd));
+  }
+}
+
+// ---- 改名 ----
+
+// 给案件里的文件换名字，每份文书的依据里记的出处跟着换。to 回新名字（不带材料、模板那一层）。占着的、挪不动的留在原处。
+function renameFiles(c, to) {
+  const wanted = (now) => [INBOX, ...KINDS].flatMap((kind) => caseFiles(now, kind).flatMap((f) => {
+    const name = to(f);
+    return name === f.name ? [] : [{ kind, ...f, to: name }];
+  }));
+  const done = { moved: [], stuck: [], cut: [] };
+  if (!wanted(c).length) return done;
+  return updateCase(c.name, (now) => {
+    for (const f of wanted(now)) {
+      const target = join(c.folder, f.kind, ...f.to.split('/'));
+      try {
+        if (existsSync(target)) throw new Error('同名的已经有了');
+        mkdirSync(dirname(target), { recursive: true });
+        rename(f.path, target);
+        if (isCut(f.name)) done.cut.push(f.to);
+        done.moved.push([nfc(`${f.kind}/${f.name}`), nfc(`${f.kind}/${f.to}`)]);
+      } catch (e) {
+        done.stuck.push(`${f.kind}/${f.to}（${e.code ?? e.message}）`);
+        continue;
+      }
+      tidy(dirname(f.path), c.folder);
+    }
+    done.moved.sort(([a], [b]) => b.length - a.length);
+    const follow = (e) => {
+      for (const [from, name] of done.moved) if (e.source?.includes(from)) return { ...e, source: e.source.replace(from, () => name) };
+      return e;
+    };
+    for (const n of now.modules.flatMap((m) => m.nodes)) {
+      n.used &&= n.used.map((e) => ({ ...follow(e), ...(e.others && { others: e.others.map(follow) }), ...(e.was && { was: e.was.map(follow) }) }));
+    }
+    return done;
+  });
+}
+// 空了的子文件夹不留。
+function tidy(dir, top) {
+  try {
+    for (; dir !== top; dir = dirname(dir)) rmdirSync(dir);
+  } catch { /* 还有别的文件 */ }
+}
+// 以前导入的乱码名改回来。
+export const repairNames = (c) => renameFiles(c, (f) => fixPath(f.name));
+export const garbled = (c) => [INBOX, ...KINDS].flatMap((kind) => caseFiles(c, kind)).filter((f) => fixPath(f.name) !== f.name).length;
+// broken 是不是 whole 缺了字的样子：缺的那个汉字是 _，后面的符号可能也是。
+function fits(broken, whole) {
+  const [a, b] = [[...broken], [...whole]];
+  const at = a.findIndex((ch, i) => ch !== b[i]);
+  return at >= 0 && a.length === b.length && b[at] > '\x7f' && a.every((ch, i) => ch === '_' || ch === b[i]);
+}
+// 缺字的路径照完整的那条补全，补不了回空。外面的文件夹可能差几层，所以从里往外对；和文件名并在一起的文件夹（斜杠也被吞了）照样分开。
+function completed(broken, whole) {
+  const parts = whole.split('/');
+  const tails = parts.map((_, i) => parts.slice(i).join('/'));
+  for (const part of [broken, basename(broken)]) {
+    const tail = tails.find((x) => fits(part, x));
+    if (tail) return broken.slice(0, broken.length - part.length) + tail;
+  }
+  return '';
+}
+// 解压时缺了字、留着 _ 的，这次来源里有内容一样、名字完整的，就照它补全。回对上了的那几个。
+function completeNames(c, fresh) {
+  const found = new Map();
+  for (const f of [INBOX, ...KINDS].flatMap((kind) => caseFiles(c, kind)).filter((x) => x.name.includes('_'))) {
+    const e = fresh.find((x) => ![...found.values()].includes(x) && completed(f.name, x.name) && sameAs(x, f.path));
+    if (e) found.set(f.path, e);
+  }
+  if (found.size) renameFiles(c, (f) => (found.has(f.path) ? completed(f.name, found.get(f.path).name) : f.name));
+  return [...found.values()];
+}
+
+// 把新文件复制进「待分类」，保留文件名和来源里的子文件夹。没给来源就看以前导入过的文件夹，和案件文件夹里散放的文件。
+// 客户端等一个工具通常不超过一分钟，所以到点先停，left 是还没复制的；再来一次会接着复制。
+export function importFiles(c, inputs, until = Date.now() + 25000) {
+  const done = { added: 0, same: 0, changed: [], failed: [], cut: [], fixed: false, left: 0 };
+  for (const group of inputs.length ? [inputs] : [...c.sources, c.folder].map((source) => [source])) {
+    let found;
+    try {
+      found = survey(c, listSources(c, group));
+    } catch (e) {
+      if (inputs.length) throw e;
+      done.failed.push(e.message);
+      continue;
+    }
+    const filled = completeNames(c, found.fresh);
+    found.fresh = found.fresh.filter((e) => !filled.includes(e));
+    done.same += filled.length;
+    rememberSources(c, inputs); // 先记下，中途断了也能用「检查新文件」接上
+    done.same += found.same.length;
+    done.changed.push(...found.changed.map((e) => e.name));
+    for (const e of found.fresh) {
+      const { name, path } = e;
+      if (done.added && Date.now() > until) {
+        done.left++;
+        continue;
+      }
+      const target = join(c.folder, INBOX, ...name.split('/'));
+      try {
+        mkdirSync(dirname(target), { recursive: true });
+        const tmp = join(dirname(target), `.${process.pid}.tmp`);
+        if (path) copyFileSync(path, tmp);
+        else e.write(tmp);
+        if (path) try {
+          const { atime, mtime } = statSync(path);
+          utimesSync(tmp, atime, mtime);
+        } catch { /* 只读文件在 Windows 上改不了时间，不碍事 */ }
+        moveInto(tmp, target);
+        done.added++;
+        if (e.cut) done.cut.push(name);
+        done.fixed ||= !!(path && e.fixed);
+      } catch (e) {
+        done.failed.push(`${name}（${e.code ?? e.message}）`);
+      }
+    }
+  }
+  return done;
+}
+
+// 把「待分类」里的挪进三类。挪不动、或那边已有不同的同名文件，就留在原处。
+export function sortFiles(c, sorted) {
+  const plain = (s) => nfc(sep === '\\' ? String(s).replaceAll('\\', '/') : s).replace(/^\.\/|\/+$/g, '').replace(new RegExp(`^${INBOX}(/|$)`), '');
+  const waiting = caseFiles(c, INBOX);
+  const done = { moved: Object.fromEntries(KINDS.map((k) => [k, 0])), clash: [], failed: [], missing: [] };
+  const rules = sorted.map((r) => {
+    if (!KINDS.includes(r.kind)) throw new Error(`分类只能是：${KINDS.join('、')}`);
+    const path = plain(r.path);
+    const all = path === '' || path === '.';
+    const good = nfc(fixPath(path)); // 模型手里可能还是改名前的乱码
+    const covers = (name) => all || [path, good].some((x) => name === x || name.startsWith(`${x}/`));
+    if (!waiting.some((f) => covers(nfc(f.name)))) done.missing.push(r.path);
+    return { kind: r.kind, covers, depth: all ? 0 : path.length };
+  }).sort((a, b) => b.depth - a.depth); // 写得更具体的优先
+  for (const { name, path } of waiting) {
+    const rule = rules.find((r) => r.covers(nfc(name)));
+    if (!rule) continue;
+    const target = join(c.folder, rule.kind, ...name.split('/'));
+    try {
+      if (existsSync(target)) {
+        if (!sameContent(path, target)) {
+          done.clash.push(`${rule.kind}/${name}`);
+          continue;
+        }
+        rmSync(path); // 那边已有一模一样的
+      } else {
+        mkdirSync(dirname(target), { recursive: true });
+        rename(path, target);
+      }
+      done.moved[rule.kind]++;
+      tidy(dirname(path), c.folder);
+    } catch (e) {
+      if (existsSync(path)) done.failed.push(`${name}（${e.code ?? e.message}）`);
+    }
+  }
+  return done;
+}
+
+// ---- 节点图 ----
+
+// 状态照 Word 现算：没有文件是 todo，还有黄色是 draft，没有黄色是 done。律师在 Word 里改完存盘，进度就跟着变。
+const seen = new Map();
+function progressOf(folder, file) {
+  const path = join(folder, ...file.split('/'));
+  try {
+    const { mtimeMs, size } = statSync(path);
+    let hit = seen.get(path);
+    if (hit?.mtimeMs !== mtimeMs || hit.size !== size) {
+      const doc = openDocx(readFileSync(path));
+      hit = { mtimeMs, size, yellow: yellowList(doc), rows: rows(doc), labels: labels(doc) };
+      seen.set(path, hit);
+    }
+    return { state: hit.yellow.length ? 'draft' : 'done', yellow: hit.yellow };
+  } catch (e) {
+    if (e.code === 'ENOENT') return { state: 'todo', yellow: [] };
+    return { state: 'draft', yellow: [{ text: '', near: `这份 Word 读不出来：${e.message}` }] };
+  }
+}
+export const rowsOf = (folder, file) => seen.get(join(folder, ...file.split('/')))?.rows ?? []; // 载入案件时已经读过
+export const labelsOf = (folder, file) => seen.get(join(folder, ...file.split('/')))?.labels ?? [];
+
+const copies = new Map();
+const copyPath = (folder, file) => join(folder, COPIES, ...file.split('/').slice(1).join('/').replace(/\.docx$/, '.json').split('/'));
+export function writtenOf(folder, file) {
+  const path = copyPath(folder, file);
+  if (!existsSync(path)) return null;
+  const { mtimeMs, size } = statSync(path);
+  if (copies.get(path)?.stamp !== `${mtimeMs}|${size}`) copies.set(path, { stamp: `${mtimeMs}|${size}`, lines: readJson(path) });
+  return copies.get(path).lines;
+}
+export function keepWritten(folder, file, lines) {
+  writeJson(copyPath(folder, file), lines);
+  copies.delete(copyPath(folder, file));
+}
+const docFile = (file) => (/^文书\/[^\\]+\.docx$/.test(file ?? '') && !file.split('/').includes('..') ? file : null);
+
+export const writing = ({ file, hash, on, used }) => ({ file, hash, on, used });
+// 图只留模块、节点、顺序、三种标记和期限原文；文书和进度只跟着案件走，这时才给 folder。
+// used 是这份文书的依据，hash 是写出时的 Word，on 是写出的时间。
+export function checkModules(input, folder) {
+  if (!Array.isArray(input)) throw new Error('modules 要是一个列表');
+  const unique = (titles, where) => {
+    titles.forEach((t, i) => {
+      if (!t) throw new Error(`${where}有空的名称`);
+      if (titles.indexOf(t) !== i) throw new Error(`${where}重复：${t}`);
+    });
+  };
+  const modules = input.map((m) => ({
+    title: nfc(m?.title),
+    nodes: (m?.nodes ?? []).map((n) => ({
+      title: nfc(n?.title),
+      ...(n?.conditional === true && { conditional: true }),
+      ...(nfc(n?.choice) && { choice: nfc(n.choice) }),
+      ...(folder && n?.skip === true && { skip: true }),
+      ...(nfc(n?.deadline) && { deadline: nfc(n.deadline) }),
+      ...(folder && docFile(n?.file) && writing(n)),
+      ...(folder && (docFile(n?.file) ? progressOf(folder, n.file) : { state: 'todo', yellow: [] })),
+    })),
+  }));
+  unique(modules.map((m) => m.title), '模块');
+  for (const m of modules) unique(m.nodes.map((n) => n.title), `「${m.title}」里的节点`);
+  return modules;
+}
+
+const builtin = () => readJson(new URL('./graphs.json', import.meta.url));
+export function graphNames() {
+  const own = existsSync(GRAPHS)
+    ? readdirSync(GRAPHS).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => nfc(f.slice(0, -5)))
+    : [];
+  return [...Object.keys(builtin()), ...own];
+}
+export function readGraph(name) {
+  const want = nfc(name);
+  const ready = builtin();
+  if (Object.hasOwn(ready, want)) return checkModules(ready[want]);
+  const path = want && join(GRAPHS, `${fileName(want)}.json`);
+  if (!path || !existsSync(path)) throw new Error(`没有叫「${want}」的图。现有：${graphNames().join('、')}`);
+  return checkModules(readJson(path));
+}
+export function writeGraph(name, modules, replace) {
+  const file = fileName(name);
+  if (Object.hasOwn(builtin(), file)) throw new Error(`「${file}」是自带的图，请换个名称`);
+  const path = join(GRAPHS, `${file}.json`);
+  if (existsSync(path)) {
+    if (!replace) throw new Error(`已有叫「${file}」的图。用户同意覆盖再带 replace，否则换个名称`);
+    copyFileSync(path, `${path}.旧`);
+  }
+  writeJson(path, checkModules(modules));
+  return file;
+}
+
+// ---- 阿尔法 ----
+
+const decode = (s) => s.replace(/&(?:#(\d+)|#x([\da-f]+)|(amp|lt|gt|quot|nbsp));/gi, (_, dec, hex, name) =>
+  name ? { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ' }[name.toLowerCase()] : String.fromCodePoint(dec ? Number(dec) : parseInt(hex, 16)));
+
+// 网页里还有登录人的姓名和律所，所以只取任务组和任务的名称，其余一概不带出去。
+export function readAlpha(input) {
+  const path = fullPath(input);
+  if (!existsSync(path)) throw new Error(`找不到：${path}`);
+  if (!statSync(path).isFile()) throw new Error('请给网页文件，不是文件夹');
+  const groups = [];
+  let heading = false;
+  for (const [, cls, raw] of readFileSync(path, 'utf8').matchAll(/\sclass="([^"]*)"[^>]*>([^<]*)/g)) {
+    const has = (name) => cls.split(/\s+/).includes(name);
+    const text = nfc(decode(raw));
+    if (has('task-title')) heading = true;
+    else if (heading && has('title') && text) {
+      groups.push({ title: text, tasks: [], expected: null });
+      heading = false;
+    } else if (groups.length && has('total')) groups.at(-1).expected ??= Number(/\d+/.exec(text)?.[0] ?? 0);
+    else if (groups.length && has('task-name') && text) groups.at(-1).tasks.push(text);
+  }
+  if (!groups.length) throw new Error('这个网页里找不到任务组。请在阿尔法里打开流程的任务列表，再把网页保存下来');
+  return groups;
+}
+

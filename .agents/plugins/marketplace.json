@@ -1,0 +1,12 @@
+{
+  "name": "lawyerbench",
+  "interface": { "displayName": "律师工作台" },
+  "plugins": [
+    {
+      "name": "lawyerbench",
+      "source": { "source": "local", "path": "./plugin" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

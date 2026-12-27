@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>律师工作台</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#ebf0f5, #1d232b); --panel: light-dark(#f8fafd, #28303a);
+    --ink: light-dark(#1d2b3a, #e6ebf1); --ink2: light-dark(#4a5a6b, #a9b5c2);
+    --done: light-dark(#2566d0, #5b92ee); --draft: light-dark(#e3b341, #b98a1f);
+    --todo: light-dark(#d6dde5, #434e5b); --warn: light-dark(#974c35, #f0a98f);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.5 -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--ink); }
+  #card { background: var(--bg); border-radius: 16px; padding: 12px 12px 60px; } /* 下面留出提示的位置 */
+  button { font: inherit; color: inherit; background: none; border: 0; border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+  button:hover { background: var(--todo); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--done); outline-offset: -2px; }
+  button.main { background: var(--done); color: light-dark(#fff, #10151b); font-weight: 600; padding: 5px 14px; }
+  button.main:hover { filter: brightness(1.08); }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .panel { display: block; width: 100%; text-align: left; background: var(--panel); border-radius: 12px; padding: 10px 12px; margin-top: 8px; }
+  .name { font-size: 15px; font-weight: 600; }
+  .dim { color: var(--ink2); font-size: 12px; }
+  .bar { display: flex; flex: 1; max-width: 60%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--todo); }
+  .bar i { flex-basis: 0; }
+  .dot { flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--todo); }
+  .done { background: var(--done); } .draft { background: var(--draft); }
+  summary { cursor: pointer; font-weight: 600; }
+  summary .dim { float: right; font-weight: 400; margin-left: 8px; }
+  .node { padding: 3px 0 3px 14px; align-items: flex-start; }
+  .node .dot { margin-top: 4px; } .node button { flex: none; padding: 0 8px; } .node button.icon { padding: 3px 6px; margin-top: -2px; }
+  .off > :not(button), .off svg { opacity: .65; }
+  .pick { display: block; width: 100%; text-align: left; margin-top: 6px; background: var(--bg); }
+  .field { margin-top: 6px; } .field input { min-width: 0; scroll-margin-top: 90px; } .field button { flex: none; }
+  .form { padding: 14px; } .form .main { width: 100%; padding: 7px; }
+  .form label { display: block; margin-top: 10px; } .form input { display: block; width: 100%; margin: 4px 0; padding: 7px 10px; } .form .main { margin-top: 14px; }
+  /* 图标按钮：指针放上或键盘选中时，在正下方浮出说明；到底了就放在上方，见 iconButton。 */
+  svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  button.icon { position: relative; flex: none; display: flex; padding: 6px; color: var(--ink2); }
+  button.icon span { position: absolute; top: calc(100% + 4px); left: 50%; translate: -50% 0; padding: 3px 8px; border-radius: 6px; background: var(--ink); color: var(--panel); font-size: 12px; font-weight: 400; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity .1s; }
+  button.icon.up span { top: auto; bottom: calc(100% + 4px); }
+  button.icon.end span { left: auto; right: 0; translate: none; }
+  button.icon:is(:hover, :focus-visible) { background: var(--todo); color: var(--ink); z-index: 1; }
+  button.icon:is(:hover, :focus-visible) span { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { button.icon span { transition: none; } }
+  .brand { gap: 6px; font-weight: 600; } .brand svg { color: var(--done); }
+  .count { margin: 14px 4px 4px; align-items: baseline; } .count b { font-size: 34px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; } .count .icon { align-self: center; }
+  .scans { margin-top: 6px; overflow-wrap: anywhere; } .scans .row { gap: 4px; margin-bottom: 2px; } .scans button { padding: 1px 8px; }
+  .scans [aria-pressed=true] { background: var(--done); color: light-dark(#fff, #10151b); }
+  .path, .trouble { overflow-wrap: anywhere; } .trouble { color: var(--warn); }
+  .node button { color: var(--ink2); } .node button.write { color: var(--done); }
+  .fact { margin-top: 10px; overflow-wrap: anywhere; } .ask { color: var(--warn); }
+  /* 卡片之间的一行标题，字左右都对齐；能展开的，箭头放在最右 */
+  .line { margin: 10px 0 -4px; padding: 5px 12px; font-weight: 600; } .line .dim { margin-left: 8px; font-weight: 400; }
+  .line summary { display: flex; align-items: baseline; } .line summary .dim { float: none; } .line summary::-webkit-details-marker { display: none; }
+  .line summary::after { content: ""; width: 6px; height: 6px; margin: 0 2px 0 auto; align-self: center; border: solid var(--ink2); border-width: 0 1.5px 1.5px 0; rotate: -45deg; } .line [open] > summary::after { rotate: 45deg; }
+  .sect { display: flex; align-items: baseline; } .sect button.icon { align-self: center; margin: -6px -6px -6px auto; }
+  .line .panel { margin: 9px -12px 4px; width: auto; font-weight: 400; } .line .panel .dim { margin-left: 0; }
+  .info { margin: 6px 0 2px; } .info summary { font-weight: 400; list-style: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .info summary::-webkit-details-marker { display: none; } .info b { font-weight: 400; color: var(--ink); }
+  .file { margin-top: 6px; overflow-wrap: anywhere; }
+  input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--todo); border-radius: 8px; padding: 4px 8px; }
+  /* 提示浮在最下面：不占位置，按钮不移位，滚到哪里都看得见。点一下收起。 */
+  #note { position: fixed; inset: auto 12px 12px; z-index: 2; padding: 8px 12px; border-radius: 10px; background: var(--ink); color: var(--panel); box-shadow: 0 2px 10px #0004; overflow-wrap: anywhere; cursor: pointer; }
+  #note.bad { background: var(--warn); }
+  #note:empty { display: none; }
+  #foot { margin-top: 8px; }
+  .side body { background: var(--bg); }
+  .side #card { border-radius: 0; min-height: 100vh; }
+  .side .head { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 4px 0; }
+</style>
+</head>
+<body>
+<div id="card">
+  <div id="note" role="status"></div>
+  <div id="view">正在连接… 如果一直停在这里，说明卡片没能和客户端连上，请截图。</div>
+  <div class="row"><div id="foot" class="dim grow"></div><button id="aside" type="button" hidden>放到右侧</button></div>
+</div>
+<script>
+// 与客户端的通信照 MCP Apps 规范（2026-01-26）：postMessage 上的 JSON-RPC。
+const VERSION = '{{VERSION}}';
+const pending = new Map();
+let seq = 0;
+let closed = false; // 客户端要关掉这个界面后，不再主动发任何东西
+const post = (msg) => parent.postMessage({ jsonrpc: '2.0', ...msg }, '*');
+const notify = (method, params = {}) => post({ method, params });
+const request = (method, params) => new Promise((resolve, reject) => {
+  if (closed) return reject(new Error('界面已关闭'));
+  const id = ++seq;
+  const timer = setTimeout(() => { pending.delete(id); reject(new Error('客户端没有回应')); }, 60000);
+  pending.set(id, { resolve, reject, timer });
+  post({ id, method, params });
+});
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+};
+const note = (text = '', bad = false) => { $('note').textContent = text; $('note').className = bad ? 'bad' : ''; };
+$('note').onclick = () => note();
+const button = (text, onclick, className = '') => el('button', { type: 'button', textContent: text, onclick, className });
+
+// 图标照 Lucide 的画法。
+const ICONS = {
+  app: '{{ICON}}',
+  files: '<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M12 12v6M9 15h6"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.1 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1A2 2 0 1 1 7 4.200l.1.1A1.7 1.7 0 0 0 10 3.100V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.200l.1-.1A2 2 0 1 1 19.8 7l-.1.1a1.7 1.7 0 0 0 1.2 2.900H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  write: '<path d="M12.5 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v2.5M13 3v5h5"/><path d="M20.6 13.4a1.7 1.7 0 0 0-2.4 0L13 18.6V21h2.4l5.2-5.2a1.7 1.7 0 0 0 0-2.4z"/>',
+  open: '<path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  update: '<path d="M20 11a8 8 0 0 0-14.3-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 4L20 15M20 20v-5h-5"/>',
+  collapse: '<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 14h6M7 3h12a2 2 0 0 1 2 2v12"/>',
+  expand: '<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 14h6M10 11v6M7 3h12a2 2 0 0 1 2 2v12"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+};
+const icon = (name) => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; return t.content; };
+const label = (b, name, text) => {
+  b.setAttribute('aria-label', text);
+  b.replaceChildren(icon(name), el('span', { textContent: text }));
+};
+const iconButton = (name, text, onclick, className = '') => {
+  const b = button('', onclick, `icon ${className}`);
+  b.onpointerenter = b.onfocus = () => b.classList.toggle('up', b.getBoundingClientRect().bottom + 32 > innerHeight);
+  label(b, name, text);
+  return b;
+};
+
+let busy = false;
+let current = {}; // 正在看哪一页，刷新时照它取
+let drawn = '';
+let refreshing = false;
+let following = 0;
+async function call(name, args, said) {
+  if (busy) return;
+  busy = true;
+  note('处理中…');
+  try {
+    const result = await request('tools/call', { name, arguments: args });
+    if (result.isError) note(result.content?.[0]?.text ?? '出错了', true);
+    else { show(result); note([said, result.structuredContent?.said].filter(Boolean).join('。')); return result.structuredContent; }
+  } catch (e) {
+    note(`这一下没有成功：${e.message}。可以直接在对话里打字说。`, true);
+  } finally {
+    busy = false;
+  }
+}
+
+// 出文书和分类都要模型来做，所以这些按钮是替用户在对话里说一句话。
+// Codex 把面板直接发出的话当成外来内容，不算用户同意，对话里说过「先不写」就不会做。
+// 所以客户端能填输入框的，只填好，由用户自己发出；不能的才直接发。
+// 对话前面可能说过「接着办」（先汇报再问），Codex 也要用户明说才派子 agent，所以都写在话里。
+const GO = '直接派子 agent 写，不用再问';
+let canDraft = false;
+let last = {};
+async function tell(say) {
+  if (canDraft) document.activeElement?.blur(); // 焦点留在按钮上的话，按回车会再填一遍
+  if (say === last.say && Date.now() - last.at < 3000) return; // 填输入框是接在后面的，连点两下会填重
+  last = { say, at: Date.now() };
+  try {
+    const result = await request('ui/message', { role: 'user', content: [{ type: 'text', text: say }], ...(canDraft && { _meta: { 'openai/message': { send: false } } }) });
+    if (result?.isError) throw new Error('客户端拒绝了');
+    follow();
+    note(canDraft ? '已填进输入框，点发送键发出。' : `已替你说：${say}。没有动静的话，请照这句打字`);
+  } catch (e) {
+    last = {};
+    note(`没有成功（${e.message}）。请直接打字：${say}`, true);
+  }
+}
+
+const bar = (c) => {
+  const seg = (cls, n) => { const i = el('i', { className: cls }); i.style.flexGrow = n; return i; };
+  return el('div', { className: 'row' },
+    el('div', { className: 'bar' }, seg('done', c.done), seg('draft', c.draft), seg('', c.total - c.done - c.draft)),
+    el('span', { className: 'dim', textContent: `${c.done + c.draft} / ${c.total}` }));
+};
+const upcoming = (c) => el('div', { className: 'dim', textContent:
+  !c.total ? '还没有节点图'
+    : !c.next ? '没有下一份了'
+      : c.next.titles.length > 1 ? `下一份：${c.next.module} › ${c.next.titles.length} 份里选一份`
+        : `下一份：${c.next.module} › ${c.next.titles[0]}` });
+
+// 一个输入框加一个按钮，回车也算点。
+function field(placeholder, label, text, submit) {
+  const input = el('input', { className: 'grow', placeholder, ariaLabel: label });
+  const go = () => input.value.trim() && submit(input.value.trim(), input);
+  input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) go(); };
+  return el('div', { className: 'row field' }, input, button(text, go));
+}
+
+const create = () => { creating = true; note(); $('view').replaceChildren(...newView()); };
+function listView({ cases, broken }) {
+  return [
+    el('div', { className: 'row brand' }, icon('app'), '律师工作台'),
+    el('div', { className: 'row count' }, el('b', { textContent: cases.length }), el('div', { className: 'grow' }, '件在办'), iconButton('plus', '新建案件', create, 'end')),
+    ...cases.map((c) => {
+      const b = button('', () => call('progress', { case: c.name }), 'panel');
+      b.append(el('div', { className: 'name', textContent: c.name }), c.total ? bar(c) : '', upcoming(c));
+      return b;
+    }),
+    ...broken.map((b) => el('div', { className: 'panel dim', textContent: `${b.folder}：${b.error}` })),
+    cases.length ? '' : el('div', { className: 'panel form' }, el('div', { textContent: '还没有案件。填个名称，给出材料所在的文件夹，就能开始。' }), button('新建第一个案件', create, 'main')),
+  ];
+}
+
+// 复制由面板直接做，不发话；文件先进「待分类」，写文书的模型会先分好（见 documents.mjs 的 brief）。sources 空着就是检查新文件。
+async function bring(name, sources) {
+  let data;
+  let added = 0;
+  const problems = new Set();
+  do {
+    data = await call('import_files', { case: name, sources });
+    if (!data) return false;
+    added += data.imported.added;
+    data.imported.problems.forEach((p) => problems.add(p));
+  } while (data.imported.left);
+  shown.trouble = [...problems].join('');
+  $('view').replaceChildren(...caseView(data.case));
+  note(added ? `已加进 ${added} 个文件。` : '没有新文件。');
+  return true;
+}
+const sortOut = (c) => tell(`「${c.name}」的「待分类」里有 ${c.files.待分类} 个文件，直接分好类，不用再问；拿不准的才问我`);
+// 几个路径用分号隔开；带引号的（Windows「复制文件地址」）照引号分。
+const splitPaths = (text) => [...text.matchAll(/"([^"]+)"|[^;；"]+/g)].map((m) => (m[1] ?? m[0]).trim()).filter(Boolean);
+
+// 新建和第一次导入是单独的一页，做完就进案件页。
+let creating = false;
+let client = '';
+function newView() {
+  const name = el('input', { placeholder: '如：甲公司破产清算', ariaLabel: '新案件名称' });
+  const path = el('input', { placeholder: '文件夹、文件或 .zip 压缩包的完整路径，可以以后再加', ariaLabel: '材料在哪里' });
+  const go = async () => {
+    if (!name.value.trim()) return name.focus();
+    const from = path.value.trim();
+    const data = await call('new_case', { name: name.value.trim() }, '已新建');
+    if (data?.case && from) bring(data.case.name, splitPaths(from));
+  };
+  for (const input of [name, path]) input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) go(); };
+  return [
+    el('div', { className: 'row head' }, button('‹ 全部案件', () => call('progress', {}))),
+    el('div', { className: 'panel form' },
+      el('div', { className: 'name', textContent: '新建案件' }),
+      el('label', {}, '案件名称', name),
+      el('label', {}, '材料在哪里', path),
+      el('div', { className: 'dim', textContent: '只复制，不改动原来的文件。压缩包直接给，不要先解压，Windows 解压 Mac 的包会漏文件。导入后会告诉你几个能读、几个读不出。' }),
+      button('新建', go, 'main')),
+  ];
+}
+
+const STATE = { done: '完成', draft: '已出，有标黄要处理', todo: '未出' };
+let shown = { name: null, graph: false, open: new Set(), editing: false, adding: false };
+
+// 点名出某一份，不用等前面的；几个模块里有同名的才带上模块。
+const ask = (c, m, n) => tell(`「${c.name}」出${c.modules.some((x) => x !== m && x.nodes.some((y) => y.title === n.title)) ? `「${m.title}」里的` : ''}《${n.title}》。${GO}`);
+
+function nodeView(c, m, n, edit) {
+  const { editing } = shown;
+  const act = (text, onclick, name) => {
+    const b = name ? iconButton(name, text, onclick, name) : button(text, onclick);
+    b.setAttribute('aria-label', `${text} ${n.title}`);
+    return b;
+  };
+  const set = (props) => edit('set', m.title, n.title, props);
+  // 沙箱里不能弹确认框，所以删除要点两下。
+  const del = act('删', () => {
+    if (del.textContent === '删') del.textContent = '确认删除';
+    else edit('remove', m.title, n.title);
+  });
+  del.onblur = () => { del.textContent = '删'; };
+  const marks = [n.skip && '本案不需要', n.yellow && `标黄 ${n.yellow} 处`, n.state === 'done' && STATE.done, n.due && `要改：${n.due.join('；')}`, !n.skip && n.state === 'todo' && n.conditional && '有这种情形才出', n.choice && '选一份'];
+  const tools = !editing ? (n.state === 'todo' ? [n.skip ? '' : act('出这份', () => ask(c, m, n), 'write')] : [
+    act('打开', () => call('open_document', { case: c.name, module: m.title, title: n.title }, `已打开《${n.title}》`), 'open'),
+    n.state === 'draft' || n.due ? act('更新', () => tell(`「${c.name}」更新《${n.title}》，${[...(n.due ?? []), n.yellow && '黄色处能填的填上'].filter(Boolean).join('，')}。${GO}`), 'update') : '',
+  ]) : [
+    n.state !== 'todo' ? act('改回未出', () => set({ state: 'todo' }))
+      : n.skip ? act('恢复', () => set({ skip: false }))
+        : n.conditional ? act('本案有', () => set({ conditional: false }))
+          : act('不需要', () => set({ skip: true })),
+    del];
+  const off = n.skip || (n.conditional && n.state === 'todo');
+  return el('div', { className: `row node${off ? ' off' : ''}` },
+    el('i', { className: `dot ${n.state}`, title: STATE[n.state] ?? '' }),
+    el('div', { className: 'grow' }, n.title,
+      el('div', { className: 'dim', textContent: marks.filter(Boolean).join(' · ') }),
+      n.deadline ? el('div', { className: 'dim', textContent: `期限：${n.deadline}` }) : ''),
+    ...tools);
+}
+
+// 几处说法不一致、写好的文书正好用到的，点一个就定，程序直接改好那份 Word。没有就不出现。
+function asksView(c) {
+  const asks = c.modules.flatMap((m) => m.nodes.flatMap((n) => (n.ask ?? []).map((a) => ({ ...a, title: n.title }))));
+  if (!asks.length) return '';
+  return el('div', { className: 'panel' },
+    el('div', { className: 'ask', textContent: `要你定的 ${asks.length} 处` }),
+    ...asks.map((a) => el('div', { className: 'fact' }, el('div', { className: 'dim', textContent: `《${a.title}》${a.name}` }),
+      ...a.options.map((o) => button(`用「${o.value}」（${o.source}）`, () => call('case_overview', { case: c.name, decide: [{ name: a.name, value: o.value }] }, `已定：${a.name}`), 'pick')))),
+    el('div', { className: 'dim', textContent: '点之前先关掉那份 Word；开着时点了，关掉再点一次。不点也行，直接在 Word 里改好、去掉黄色。' }));
+}
+
+// 导入的文件在本机试着打开过没有、读到了什么。已导入、能读、模型用过是三回事，这里只说前两样。
+function filesView(c) {
+  const { total, bad, left } = c.reading;
+  const d = el('details', { open: !!c.list },
+    el('summary', {}, '材料', el('span', { className: 'dim', textContent: total ? `${total} 个文件` : '还没有导入' }),
+      total ? el('span', { className: bad ? 'dim ask' : 'dim', textContent: left ? `正在试读，还有 ${left} 个` : bad ? `${bad} 个读不出` : '都能读' }) : ''),
+    el('div', { className: 'panel' },
+      el('div', { className: 'dim file', textContent: Object.entries(c.files).map(([kind, n]) => `${kind} ${n}`).join(' · ') }),
+      scansView(c),
+      ...(c.list ?? []).map((f) => el('div', { className: 'file' }, f.name, el('div', { className: f.bad ? 'dim ask' : 'dim', textContent: f.note }))),
+      c.list ? el('div', { className: 'dim file', textContent: '「能读」是在本机试着打开过，不花额度。模型写文书时才去读用得上的。' }) : ''));
+  d.ontoggle = () => {
+    if (d.open === !!c.list) return;
+    current = { case: c.name, ...(d.open && { files: true }) };
+    refresh();
+  };
+  return el('div', { className: 'line' }, d);
+}
+
+// 从法院文书里读到的几项，平时只显示案号，点开看其余的和出处。几份写得不一样的才标出来。
+function knownView(c) {
+  if (!c.known.length) return '';
+  const main = c.known.find((k) => k.name === '案号') ?? c.known[0];
+  const odd = c.known.filter((k) => k.other).map((k) => k.name).join('、');
+  const d = el('details', { className: 'info', open: shown.info },
+    el('summary', { className: 'dim', title: '点开看出处' },
+      `${main.name}　`, el('b', { textContent: main.value }), odd ? el('span', { className: 'ask', textContent: `　${odd}不一致` }) : ''),
+    ...c.known.map((k) => el('div', { className: 'dim file' }, `${k.name}：${k.value}（${k.source}）`, k.other ? el('div', { className: 'ask', textContent: `另有：${k.other}` }) : '')));
+  d.ontoggle = () => { shown.info = d.open; };
+  return d;
+}
+
+// 扫描件三种读法。图片会不会交给模型，每种都写在下面。
+const SCANS = {
+  模型看图: '图片都交给模型看，用你的账号额度',
+  本地优先: '先在本机识别，认不清的那几页才把图片交给模型',
+  只用本地: '工作台只给模型认出的字，不给图片。Codex、Claude 自己也能打开电脑上的图片，这里拦不全。换成这种后请新开对话',
+};
+function scansView(c) {
+  const sent = c.sent.length > 3 ? `${c.sent.slice(0, 3).join('、')} 等 ${c.sent.length} 页` : c.sent.join('、');
+  return el('div', { className: 'dim scans' },
+    el('div', { className: 'row', role: 'group', ariaLabel: '扫描件怎么读，全部案件都这样' }, '扫描件', ...Object.keys(SCANS).map((mode) => {
+      const b = button(mode, () => call('case_overview', { case: c.name, scans: mode }, `扫描件改为「${mode}」，全部案件都这样`).then(follow)); // 换完多半接着就读
+      b.setAttribute('aria-pressed', mode === c.scans);
+      return b;
+    })),
+    el('div', { textContent: SCANS[c.scans] }),
+    c.scans === '本地优先' && sent ? el('div', { textContent: `已交给模型看图的：${sent}` }) : '');
+}
+
+function caseView(c) {
+  if (shown.name !== c.name || shown.graph !== c.modules.length > 0) shown = { name: c.name, graph: c.modules.length > 0, open: new Set([c.next?.module]), editing: false, adding: false };
+  const { editing, adding } = shown;
+  const flip = (key) => { shown[key] = !shown[key]; note(); $('view').replaceChildren(...caseView(c)); };
+  const toggle = () => flip('editing');
+  const edit = (action, module, title, props = {}) => call('edit_node', { case: c.name, action, module, title, ...props },
+    `${{ add: '已加上', remove: '已删去', set: '已改好' }[action]}《${title}》`);
+  const add = async (sources) => {
+    shown.adding = false; // 加好后收起；没成功就留着，好改路径
+    if (!await bring(c.name, sources)) shown.adding = true;
+  };
+  const choose = c.next?.titles.length > 1;
+  const step = (title) => tell(`「${c.name}」下一步，出《${title}》。${GO}`);
+  // 有一段展开着，就是「全部折叠」；全收起了，变成「全部展开」。只改开合，不重画，焦点和填了一半的字都还在。
+  const anyOpen = () => c.modules.some((m) => shown.open.has(m.title));
+  const fold = iconButton('collapse', '全部折叠', () => {
+    const all = !anyOpen();
+    shown.open = new Set(all ? c.modules.map((m) => m.title) : []);
+    for (const d of stages) d.open = all;
+    paint();
+  }, 'end');
+  const paint = () => label(fold, ...(anyOpen() ? ['collapse', '全部折叠'] : ['expand', '全部展开']));
+  const stages = c.modules.map((m) => {
+    const d = el('details', { className: 'panel', open: shown.open.has(m.title) },
+      el('summary', {}, m.title, el('span', { className: 'dim', textContent: `${m.nodes.length} 个节点` })),
+      ...m.nodes.map((n) => nodeView(c, m, n, edit)),
+      editing ? field('新节点名称', `在「${m.title}」加节点`, '＋ 加节点', (title) => edit('add', m.title, title)) : '');
+    d.ontoggle = () => { shown.open[d.open ? 'add' : 'delete'](m.title); paint(); };
+    return d;
+  });
+  paint();
+  return [
+    el('div', { className: 'row head' },
+      button('‹ 全部案件', () => call('progress', {})),
+      el('span', { className: 'grow' }),
+      ...(editing ? [button('完成', toggle, 'main')] : [
+        iconButton('files', adding ? '收起' : '添加文件', () => { flip('adding'); if (shown.adding) document.querySelectorAll('input')[0].focus(); }, c.modules.length ? '' : 'end'),
+        c.modules.length ? iconButton('gear', '编辑节点', toggle) : '',
+        c.next && !choose ? button('下一步', () => step(c.next.titles[0]), 'main') : '',
+      ])),
+    el('div', { className: 'panel' },
+      el('div', { className: 'name', textContent: c.name }), editing ? '' : knownView(c), c.total ? bar(c) : '', upcoming(c),
+      ...(choose ? c.next.titles.map((t) => button(`出《${t}》`, () => step(t), 'pick')) : [])),
+    adding && !editing ? el('div', { className: 'panel' },
+      el('div', { textContent: '添加文件' }),
+      field('文件夹、文件或 .zip 压缩包的完整路径，多个用分号隔开', '要添加的文件的路径', '导入', (text) => add(splitPaths(text))),
+      button('检查新文件', () => add([]), 'pick'),
+      el('div', { className: 'dim', textContent: '压缩包直接给，不要先解压，Windows 解压 Mac 的包会漏文件。「检查新文件」会看以前导入过的文件夹，和案件文件夹里散放的文件。' }),
+      // Codex 会把拖进来的文件的路径告诉模型；Claude 不会。
+      /claude/i.test(client) ? '' : el('div', { className: 'dim', textContent: `也可以把文件拖进对话框，再说：导入「${c.name}」` }),
+      el('div', { className: 'dim path', textContent: `会复制到 ${c.folder || '案件文件夹'}` })) : '',
+    editing ? '' : filesView(c),
+    shown.trouble ? el('div', { className: 'panel trouble', textContent: shown.trouble }) : '',
+    editing ? '' : asksView(c),
+    c.waiting && !editing ? el('div', { className: 'panel' },
+      el('div', { textContent: `待分类 ${c.files.待分类} 个` }),
+      el('div', { className: 'dim path', textContent: c.waiting.join('、') + (c.files.待分类 > c.waiting.length ? ' 等' : '') }),
+      el('div', { className: 'dim', textContent: '写文书时会顺手分好，不用管。' }),
+      button('现在就分类', () => sortOut(c), 'pick')) : '',
+    ...(c.modules.length ? [] : [el('div', { className: 'panel' },
+      el('div', { textContent: '选一张节点图' }),
+      ...c.graphs.map((g) => button(g, () => call('load_graph', { case: c.name, graph: g }, `已载入「${g}」`), 'pick')),
+      el('div', { className: 'dim', textContent: '没有合适的，就在对话里说明办案流程，或给手册、空白模板、阿尔法流程网页的路径，由模型来建。' }))]),
+    c.modules.length ? el('div', { className: 'line sect' }, '文书', el('span', { className: 'dim', textContent: `要出 ${c.total} 份` }), fold) : '',
+    ...stages,
+    editing ? el('div', { className: 'panel' }, field('图的名称，如：个人破产', '存下节点图的名称', '存下这张图，下次再用',
+      (name) => call('load_graph', { case: c.name, save_as: name }, `已存为「${name}」`))) : '',
+  ];
+}
+
+const sight = (data) => JSON.stringify([data?.case, data?.cases]); // 只比案件，附带的话不算
+function show(result) {
+  const data = result?.structuredContent;
+  creating = false;
+  current = data?.case ? { case: data.case.name, ...(data.case.list && { files: true }) } : {};
+  drawn = sight(data);
+  if (data?.cases) $('view').replaceChildren(...listView(data));
+  else if (data?.case) $('view').replaceChildren(...caseView(data.case));
+  else note(result?.content?.[0]?.text ?? '没有收到案件数据', true);
+  if (data?.case?.reading.left && !following) follow(); // 后台还在试读
+}
+
+// 不做常驻的定时刷新：鼠标在面板上动、窗口回到前台时取一次；替用户说了话以后跟一阵，见 follow。
+async function refresh() {
+  if (closed || busy || refreshing || creating || document.hidden || [...document.querySelectorAll('input')].some((i) => i.value || i === document.activeElement)) return;
+  refreshing = true;
+  const asked = current;
+  try {
+    const result = await request('tools/call', { name: 'progress', arguments: asked });
+    if (!result?.structuredContent || busy || asked !== current) return;
+    if (sight(result.structuredContent) !== drawn) { show(result); note(); }
+  } catch { /* 取不到就留着原来的画面 */ } finally {
+    refreshing = false;
+  }
+}
+// 一件事会分几次改进度（先归类，几分钟后才写完），所以变了一次不停，五分钟没有新变化才停；最多跟二十分钟。
+function follow() {
+  let last = drawn;
+  let until = Date.now() + 20 * 60000;
+  const end = until;
+  clearInterval(following);
+  following = setInterval(() => {
+    if (drawn !== last) [last, until] = [drawn, Math.min(end, Date.now() + 5 * 60000)];
+    if (Date.now() > until) { clearInterval(following); following = 0; }
+    else refresh();
+  }, 5000);
+}
+let moved = -Infinity;
+document.documentElement.addEventListener('pointermove', () => {
+  if (Date.now() - moved < 3000) return;
+  moved = Date.now();
+  refresh();
+});
+addEventListener('focus', refresh);
+document.addEventListener('visibilitychange', refresh);
+
+// 高度变了才报一次；宽度变化、动画途中不重复报。
+let reported = 0;
+let queued = false;
+const observer = new ResizeObserver(() => {
+  if (queued) return;
+  queued = true;
+  setTimeout(() => {
+    queued = false;
+    if (closed || host.displayMode === 'fullscreen') return;
+    const pad = getComputedStyle(document.body);
+    const height = Math.ceil($('card').getBoundingClientRect().height + parseFloat(pad.paddingTop) + parseFloat(pad.paddingBottom));
+    if (Math.abs(height - reported) < 2) return;
+    reported = height;
+    notify('ui/notifications/size-changed', { height });
+  }, 50);
+});
+
+function close() {
+  closed = true;
+  clearInterval(following);
+  observer.disconnect();
+  for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error('界面已关闭')); }
+  pending.clear();
+}
+
+const host = {};
+function context(ctx) {
+  Object.assign(host, ctx);
+  const side = host.displayMode === 'fullscreen';
+  document.documentElement.classList.toggle('side', side);
+  if (host.theme) document.documentElement.style.colorScheme = host.theme;
+  const inset = host.safeAreaInsets ?? {};
+  document.body.style.padding = ['top', 'right', 'bottom', 'left'].map((k) => `${inset[k] ?? 0}px`).join(' ');
+  $('aside').hidden = side || !host.availableDisplayModes?.includes('fullscreen');
+}
+$('aside').onclick = async () => {
+  try {
+    const { mode } = await request('ui/request-display-mode', { mode: 'fullscreen' });
+    if (mode !== 'fullscreen') note('客户端没有同意放到右侧，仍可在这里操作。', true);
+  } catch (e) {
+    note(`没能放到右侧：${e.message}`, true);
+  }
+};
+
+addEventListener('message', ({ source, data }) => {
+  if (source !== parent || data?.jsonrpc !== '2.0') return;
+  if (!data.method) {
+    const p = pending.get(data.id);
+    if (!p) return;
+    pending.delete(data.id);
+    clearTimeout(p.timer);
+    return data.error ? p.reject(new Error(data.error.message)) : p.resolve(data.result);
+  }
+  if (data.method === 'ui/notifications/tool-result') { show(data.params); refresh(); } // 旧对话里存的是旧进度，补取一次
+  if (data.method === 'ui/notifications/host-context-changed') context(data.params);
+  if (data.method === 'ui/resource-teardown') close();
+  if (data.id !== undefined) {
+    post(['ping', 'ui/resource-teardown'].includes(data.method)
+      ? { id: data.id, result: {} }
+      : { id: data.id, error: { code: -32601, message: 'Method not found' } });
+  }
+});
+
+request('ui/initialize', {
+  appInfo: { name: 'lawyerbench-card', version: VERSION },
+  appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] },
+  protocolVersion: '2026-01-26',
+}).then((r) => {
+  context(r.hostContext);
+  client = r.hostInfo?.name ?? '';
+  canDraft = !!r.hostCapabilities?.experimental?.['openai/message'];
+  $('foot').textContent = `${VERSION} · ${r.hostInfo?.name ?? '未知客户端'} ${r.hostInfo?.version ?? ''}`;
+  notify('ui/notifications/initialized');
+  observer.observe($('card'));
+  setTimeout(() => { if (!drawn) refresh(); }, 3000); // 从侧栏入口打开时，客户端可能不送初始数据
+}, (e) => note(`连接失败：${e.message}`, true));
+</script>
+</body>
+</html>

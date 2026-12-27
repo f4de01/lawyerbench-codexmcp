@@ -1,0 +1,16 @@
+{
+  "name": "lawyerbench",
+  "version": "0.4.8",
+  "description": "律师工作台：新建案件、导入材料、节点图、出 Word 文书",
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "律师工作台",
+    "shortDescription": "从材料到 Word 文书",
+    "category": "Productivity",
+    "brandColor": "#2566D0",
+    "composerIcon": "./assets/icon.svg",
+    "logo": "./assets/logo.png",
+    "defaultPrompt": ["用律师工作台看进度"]
+  }
+}

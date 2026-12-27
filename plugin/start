@@ -1,0 +1,12 @@
+#!/bin/sh
+# Mac 用它来起插件：从访达打开的 Codex 不一定找得到 node，电脑上也可能没装，就用 Codex 自带的那份。
+# 用法：start <要运行的 .mjs>
+for node in "$(command -v node)" /usr/local/bin/node /opt/homebrew/bin/node \
+  "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node" "/Applications/Codex.app/Contents/Resources/cua_node/bin/node" \
+  "$HOME/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node" "$HOME/Applications/Codex.app/Contents/Resources/cua_node/bin/node"; do
+  if [ -x "$node" ] && "$node" -e 'process.exit(process.versions.node.split(".")[0] < 18 ? 1 : 0)' 2>/dev/null; then
+    exec "$node" "$(dirname "$0")/$1"
+  fi
+done
+echo '没有找到 Node.js 18 以上。请到 https://nodejs.org 安装 LTS 版，再完全退出并重开 Codex。' >&2
+exit 127
