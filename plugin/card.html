@@ -35,6 +35,7 @@
   .node .dot { margin-top: 4px; } .node button { flex: none; padding: 0 8px; } .node button.icon { padding: 3px 6px; margin-top: -2px; }
   .off > :not(button), .off svg { opacity: .65; }
   .pick { display: block; width: 100%; text-align: left; margin-top: 6px; background: var(--bg); }
+  .wide { display: block; width: 100%; margin-top: 8px; } .risk { color: var(--warn); font-weight: 600; }
   .field { margin-top: 6px; } .field input { min-width: 0; scroll-margin-top: 90px; } .field button { flex: none; }
   .form { padding: 14px; } .form .main { width: 100%; padding: 7px; }
   .form label { display: block; margin-top: 10px; } .form input { display: block; width: 100%; margin: 4px 0; padding: 7px 10px; } .form .main { margin-top: 14px; }
@@ -192,18 +193,66 @@ function field(placeholder, label, text, submit) {
   return el('div', { className: 'row field' }, input, button(text, go));
 }
 
-const create = () => { creating = true; note(); $('view').replaceChildren(...newView()); };
-function listView({ cases, broken }) {
+const create = () => { creating = true; managing = false; note(); $('view').replaceChildren(...newView()); };
+// 移走、找回、删除平时不显示，点齿轮才出来。点「移走」再选：只从列表移走，还是连文件一起删。
+let managing = false;
+let picked = ''; // 正在选怎么移走的那一件
+function manageView(data) {
+  const { cases, broken, removed, doomed } = data;
+  const pick = (key) => { picked = key; note(); $('view').replaceChildren(...listView({ ...data, doomed: null })); };
+  // 真动手的，做完就收起，免得同名的再出现时直接展开
+  const change = (name, list, said, more) => {
+    if (list !== '完全删除' || more) picked = '';
+    return call('new_case', { name, list, ...more }, said);
+  };
+  const act = (text, name, onclick, className = 'pick') => { const b = button(text, onclick, className); b.setAttribute('aria-label', `${text} ${name}`); return b; };
+  const row = (name, buttons, ...below) => el('div', { className: 'panel' }, el('div', { className: 'row' }, el('div', { className: 'grow' }, name), ...buttons), ...below);
+  const look = (name) => act('完全删除…', name, () => change(name, '完全删除'));
+  // 先写明删哪些，再点一下才真删
+  const last = (name) => [
+    el('div', { className: 'fact' }, `会放进回收站：${doomed.what}。`),
+    doomed.folder ? el('div', { className: 'dim path', textContent: doomed.folder }) : '',
+    el('div', { className: 'dim path', textContent: `「材料」「文书」这几个文件夹里的都会删，包括你后来自己放进去的。${doomed.rest ? `不是工作台的留着不动：${doomed.rest}。` : ''}导入前的原件在别处的，不受影响。` }),
+    act('确认完全删除', name, () => change(name, '完全删除', `「${name}」已放进回收站`, { confirm: doomed.code }), 'pick risk'),
+    act('取消', name, () => pick('')),
+  ];
+  const chosen = (key) => picked === key;
+  return [
+    el('div', { className: 'row head' }, el('div', { className: 'grow name', textContent: '管理案件' }), button('完成', () => { managing = false; pick(''); }, 'main')),
+    ...cases.map(({ name }) => {
+      if (!chosen(`在办 ${name}`)) return row(name, [act('移走', name, () => pick(`在办 ${name}`), '')]);
+      if (doomed) return row(name, [], ...last(name));
+      return row(name, [],
+        act('只从列表移走', name, () => change(name, '移走', '已移走，文件都没有动'), 'main wide'),
+        el('div', { className: 'dim', textContent: '文件都不动，随时能在这里找回。' }),
+        look(name), act('取消', name, () => pick('')));
+    }),
+    // 文件夹找不到或打不开的，只能从列表去掉
+    ...broken.map(({ folder, error }) => {
+      const name = folder.split(/[\\/]/).pop();
+      return row(name, [act('移走', name, () => change(name, '移走', '已移走', { folder }), '')], el('div', { className: 'dim path', textContent: `${folder}：${error}` }));
+    }),
+    removed.length ? el('div', { className: 'line' }, `已移走 ${removed.length} 件`) : '',
+    ...removed.map((name) => (chosen(`移走 ${name}`) && doomed ? row(name, [], ...last(name))
+      : row(name, [act('找回', name, () => change(name, '找回', `已找回「${name}」`), ''), act('完全删除…', name, () => { picked = `移走 ${name}`; change(name, '完全删除'); }, '')]))),
+  ];
+}
+
+function listView(data) {
+  const { cases, broken, removed } = data;
+  if (managing) return manageView(data);
+  const some = cases.length + broken.length + removed.length;
   return [
     el('div', { className: 'row brand' }, icon('app'), '律师工作台'),
-    el('div', { className: 'row count' }, el('b', { textContent: cases.length }), el('div', { className: 'grow' }, '件在办'), iconButton('plus', '新建案件', create, 'end')),
+    el('div', { className: 'row count' }, el('b', { textContent: cases.length }), el('div', { className: 'grow' }, '件在办'),
+      some ? iconButton('gear', '管理案件', () => { managing = true; picked = ''; note(); $('view').replaceChildren(...listView(data)); }) : '', iconButton('plus', '新建案件', create, 'end')),
     ...cases.map((c) => {
       const b = button('', () => call('progress', { case: c.name }), 'panel');
       b.append(el('div', { className: 'name', textContent: c.name }), c.total ? bar(c) : '', upcoming(c));
       return b;
     }),
     ...broken.map((b) => el('div', { className: 'panel dim', textContent: `${b.folder}：${b.error}` })),
-    cases.length ? '' : el('div', { className: 'panel form' }, el('div', { textContent: '还没有案件。填个名称，给出材料所在的文件夹，就能开始。' }), button('新建第一个案件', create, 'main')),
+    cases.length ? '' : el('div', { className: 'panel form' }, el('div', { textContent: `${removed.length ? '没有在办的案件' : '还没有案件'}。填个名称，给出材料所在的文件夹，就能开始。` }), button(removed.length ? '新建案件' : '新建第一个案件', create, 'main')),
   ];
 }
 
@@ -444,10 +493,11 @@ function caseView(c) {
   ];
 }
 
-const sight = (data) => JSON.stringify([data?.case, data?.cases]); // 只比案件，附带的话不算
+const sight = (data) => JSON.stringify([data?.case, data?.cases, data?.broken, data?.removed]); // 只比案件，附带的话不算
 function show(result) {
   const data = result?.structuredContent;
   creating = false;
+  if (data?.case) managing = false;
   current = data?.case ? { case: data.case.name, ...(data.case.list && { files: true }) } : {};
   drawn = sight(data);
   if (data?.cases) $('view').replaceChildren(...listView(data));
