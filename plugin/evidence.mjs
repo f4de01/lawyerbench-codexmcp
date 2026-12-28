@@ -1,7 +1,8 @@
 // 依据：每份文书用到的值都带着原文那句话，存在那份文书名下。写下一份时由程序回原件核对，不靠一张总表。
 import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import { filePages } from './read.mjs';
-import { KINDS, caseFiles, labelsOf, localText, nfc, rowsOf, writtenOf } from './store.mjs';
+import { DOCS, KINDS, caseFiles, labelsOf, localText, nfc, rowsOf, writtenOf } from './store.mjs';
 
 // ---- 比较 ----
 
@@ -49,8 +50,16 @@ const clear = (s) => plainDate(norm(s.replace(/⟪[^⟫]*⟫/g, '\u0001').replac
 // ---- 已出的文书 ----
 
 export const filesIn = (c, kinds) => kinds.flatMap((kind) => caseFiles(c, kind).map((f) => ({ name: nfc(`${kind}/${f.name}`), path: f.path, kind })));
-export const allFiles = (c) => filesIn(c, KINDS);
-export const docsOf = (c) => c.modules.flatMap((m) => m.nodes.filter((n) => n.file && n.state !== 'todo').map((n) => ({ m, n })));
+const outputs = (c) => c.modules.flatMap((m) => m.nodes.filter((n) => n.file && n.state !== 'todo').map((n) => ({ m, n })));
+const isWord = ({ n }) => n.file.endsWith('.docx');
+// 已出的 Word。认领的 PDF 和照片改不了，当文件读，见 allFiles。
+export const docsOf = (c) => outputs(c).filter(isWord);
+const scansOf = (c) => outputs(c).filter((x) => !isWord(x)).map(({ n }) => ({ name: n.file, path: join(c.folder, ...n.file.split('/')), kind: DOCS }));
+// 认领成文书的，材料里那份不再列，免得律师改过文书以后两份打架。
+export const allFiles = (c) => {
+  const claimed = new Set(outputs(c).map(({ n }) => n.from));
+  return [...filesIn(c, KINDS).filter((f) => !claimed.has(f.name)), ...scansOf(c)];
+};
 const bare = (row) => row.replace(/[⟪⟫]/g, '');
 const yellows = (row) => [...row.matchAll(/⟪([^⟫]*)⟫/g)].map((x) => x[1]);
 const stillYellow = (row, value) => yellows(row).some((y) => has(norm(y), value));
@@ -139,7 +148,7 @@ export async function check(c, item, depth = 0) {
   const doc = docsOf(c).find(({ n }) => source.includes(norm(n.file)));
   if (doc) return checkDoc(c, item, doc.n, depth);
 
-  const files = allFiles(c).filter((f) => source.includes(norm(f.name)));
+  const files = [...filesIn(c, KINDS), ...scansOf(c)].filter((f) => source.includes(norm(f.name))); // 早先的依据可能写着后来才认领的那份材料
   if (!files.length) return fail(item, '出处不是案件里的文件');
   let why = '';
   for (const f of files) {
@@ -170,13 +179,15 @@ async function checkDoc(c, item, n, depth) {
   const rows = rowsOf(c.folder, n.file).filter((r) => has(plain(bare(r)), plain(item.value)));
   if (!rows.length) return fail(item, '那份文书里没有这个值');
   if (rows.every((r) => stillYellow(r, item.value))) return fail(item, '在那份文书里还黄着');
-  if (!n.used) return fail(item, '那份文书是旧版本写的，查不到出处');
-  const mine = n.used.find((e) => same(e.value, item.value));
+  if (!n.used && !n.from) return fail(item, '那份文书是旧版本写的，查不到出处');
+  const mine = n.used?.find((e) => same(e.value, item.value));
   if (mine && open(mine)) return { ...item, settled: true }; // 律师去了黄
   if (mine?.was) return { ...item, others: mine.was };
   if (mine && depth < 5) return check(c, { ...item, source: mine.source, quote: mine.quote }, depth + 1);
   const all = rowsOf(c.folder, n.file);
-  const was = [...changed(c, n)].some((i) => rows.includes(all[i]) && !stillYellow(all[i], item.value)) && n.used.find((e) => e.name === item.name && !open(e));
+  // 律师在别处办好的成品：和材料一样，要抄得出包含这个值的原话
+  if (n.from && !(item.quote && has(plain(item.quote), plain(item.value)) && has(plain(all.map(bare).join('\n')), plain(item.quote)))) return fail(item, '那份文书里没有这句原文');
+  const was = [...changed(c, n)].some((i) => rows.includes(all[i]) && !stillYellow(all[i], item.value)) && n.used?.find((e) => e.name === item.name && !open(e));
   return was && !item.others?.length ? { ...item, others: [{ value: was.value, source: was.source, quote: was.quote }] } : item;
 }
 

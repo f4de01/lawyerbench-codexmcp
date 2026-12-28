@@ -2,12 +2,13 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { claim, claimAll, elsewhere, pendingText, propose, undo } from './claims.mjs';
 import { STYLES } from './docx.mjs';
 import { addNote, asks, brief, caseFile, decide, dropNote, due, garbledText, openFile, overview, readDoc, search, waitingFiles, weigh, writeDocument } from './documents.mjs';
 import { allFiles, docsOf } from './evidence.mjs';
 import { first, reading, start, stop } from './intake.mjs';
 import { paged, readContent } from './read.mjs';
-import { INBOX, KINDS, LOCAL_ONLY, SCAN_MODES, caseFiles, checkModules, countFiles, createCase, findCase, graphNames, importFiles, keepOld, loadCases, nfc, ocrFor, readAlpha, readGraph, repairNames, scanMode, sentPages, setScanMode, sortFiles, updateCase, where, writeGraph, writing } from './store.mjs';
+import { INBOX, KINDS, LOCAL_ONLY, SCAN_MODES, caseFiles, checkModules, claiming, countFiles, createCase, findCase, graphNames, importFiles, keepOld, loadCases, nfc, ocrFor, readAlpha, readGraph, repairNames, scanMode, sentPages, setScanMode, sortFiles, updateCase, where, writeGraph, writing } from './store.mjs';
 
 const CARD = 'ui://lawyerbench/card.html';
 const MIME = 'text/html;profile=mcp-app';
@@ -59,7 +60,7 @@ const line = (s) => `${s.name}：${s.total ? `要出 ${s.total} 份，完成 ${s
 // 面板和 Codex 的模型都读 data；标黄只给每处的位置，太多时截断。
 const one = (c, said, list) => {
   const waiting = caseFiles(c, INBOX).slice(0, 5).map((f) => f.name);
-  const modules = c.modules.map((m) => ({ ...m, nodes: m.nodes.map(({ hash, on, used, yellow, ...n }) => {
+  const modules = c.modules.map((m) => ({ ...m, nodes: m.nodes.map(({ hash, on, used, yellow, refused, ...n }) => {
     const late = due(c, { ...n, used, yellow });
     const ask = asks(c, { ...n, used });
     return { ...n, ...(yellow.length && { yellow: yellow.length }), ...(late.length && { due: late }), ...(ask.length && { ask }) };
@@ -72,7 +73,7 @@ const one = (c, said, list) => {
 const look = (c) => [overview(c, line(summary(c))), garbledText(c), waitingText(c)].filter(Boolean).join('\n');
 
 const nodeLine = (n) => {
-  const marks = [n.skip && '本案不需要', n.conditional && '有这种情形才出', n.choice && `选一份：${n.choice}`, n.state === 'draft' && `标黄 ${n.yellow.length} 处`, n.state === 'done' && '完成'];
+  const marks = [n.skip && '本案不需要', n.conditional && '有这种情形才出', n.choice && `选一份：${n.choice}`, n.state === 'draft' && `标黄 ${n.yellow.length} 处`, n.state === 'done' && (n.elsewhere ? '在别处完成' : '完成'), n.maybe && '可能已办好，等律师确认'];
   return `- ${n.title}${marks.some(Boolean) ? `（${marks.filter(Boolean).join('；')}）` : ''}`;
 };
 const outline = (c) => [
@@ -113,6 +114,28 @@ function locate(c, title, module) {
   if (!hits.length) throw new Error(`图里没有《${want}》。有这些，用户说的多半是其中一份：${c.modules.flatMap((m) => m.nodes.map((n) => `《${n.title}》`)).join('')}`);
   if (hits.length > 1 && !module) throw new Error(`几个模块里都有《${want}》，请带 module：${hits.map((h) => h.m.title).join('、')}`);
   return hits[0];
+}
+
+// 模型说哪个文件是图上哪一份的成品。先分好类再认，没挪成的不认，免得认到材料里另一份同名的。
+function recognize(c, files) {
+  const done = { paths: [], failed: [], count: 0 };
+  const waiting = caseFiles(c, INBOX).map((f) => nfc(f.name));
+  updateCase(c.name, (now) => {
+    for (const f of files.filter((x) => x.node)) {
+      try {
+        if (f.kind !== '材料') throw new Error(`${f.path} 归在${f.kind}，不能当成品`);
+        if (waiting.includes(nfc(f.path).replaceAll('\\', '/').replace(/^待分类\//, ''))) throw new Error(`${f.path} 没有分好`);
+        if (!now.modules.length) throw new Error('还没有节点图，先载入');
+        const { m, node } = locate(now, f.node, f.module);
+        propose(now, m, node, f);
+        done.paths.push(f.path);
+        done.count++;
+      } catch (e) {
+        done.failed.push(e.message);
+      }
+    }
+  });
+  return done;
 }
 
 const text = (description) => ({ type: 'string', description });
@@ -166,6 +189,7 @@ const tools = {
     title: '导入材料',
     description: '把文件加进案件，分三类：材料（本案的证据、裁定、申报等）、模板（空白文书）、指引（手册、规则、办案指南）。' +
       '给 sources，新文件会先复制进「待分类」并列出来；接着只给 files 分类，「待分类」里有什么 case_overview 也会列。按文件名和内容自己分，拿不准的才问用户。除了把乱码的文件名改回来，不改名；不动原件。' +
+      '案件可能已经办到一半：有图时，看材料里哪些是图上某一份已经办好的成品（写完的 Word、盖了章的 PDF 或扫描件），在 files 里带 node 报上来，已分好类的也能报。空白模板不算；法院、别人出的同名文件不算。同一份有几个版本的都报。报上来的只是候选，律师确认了才算完成。' +
       '用户要检查新文件时，sources 和 files 都不给，会看以前导入过的文件夹和案件文件夹。用户拖进对话的文件，用消息里写的完整路径。',
     properties: {
       case: caseName,
@@ -173,16 +197,22 @@ const tools = {
       files: {
         type: 'array',
         description: '每项的 path 照「待分类」列出的写。可以写子文件夹，里面的都归这一类；单独写出的文件优先。「.」是全部',
-        items: { type: 'object', properties: { path: text('「待分类」里的路径'), kind: { type: 'string', enum: KINDS } }, required: ['path', 'kind'] },
+        items: { type: 'object', properties: { path: text('「待分类」里的路径；带 node 时也可以是「材料」里的'), kind: { type: 'string', enum: KINDS },
+          node: text('这个文件是图上哪一份的成品，写节点名称。只能指一个文件'), module: text('几个模块里有同名节点时才给'),
+          note: text('带 node 时给，一句话说明看到了什么，如「已盖章」「第三条没写完」'), unsure: flag('带 node 但拿不准') }, required: ['path', 'kind'] },
       },
+      accept: flag('律师看过、说认出的成品全部对时才给 true。只确认没有疑问的那些'),
     },
     required: ['case'],
     run(args) {
       const c = findCase(args.case);
       const [sources, files] = [args.sources ?? [], args.files ?? []];
       const names = repairNames(c); // 先改名，后面分类、查重才对得上
-      const got = sources.length || !files.length ? importFiles(c, sources) : null;
+      const got = sources.length || (!files.length && !args.accept) ? importFiles(c, sources) : null;
       const sorted = files.length ? sortFiles(c, files) : null;
+      const found = files.some((f) => f.node) ? recognize(c, files) : null;
+      if (found && sorted) sorted.missing = sorted.missing.filter((path) => !found.paths.includes(path));
+      const taken = args.accept ? updateCase(c.name, claimAll) : null;
       const changed = [...(got?.changed ?? []), ...(sorted?.clash ?? [])];
       const failed = [...(got?.failed ?? []), ...(sorted?.failed ?? [])];
       const cut = [...names.cut, ...(got?.cut ?? [])];
@@ -192,6 +222,8 @@ const tools = {
         cut.length && `这几个名字解压时缺了字，留着 _，要补全就把原来的压缩包（.zip）再导入一次：${some(cut)}。`,
         names.stuck.length && `这几个乱码的文件名没有改：${some(names.stuck)}。`,
         changed.length && `和案件里同名但内容不同，没有覆盖：${some(changed)}。`,
+        found?.failed.length && `没有认成：${some(found.failed)}。`,
+        taken?.failed.length && `没有确认成：${some(taken.failed)}。`,
         failed.length && `没有成功：${some(failed)}。`,
       ].filter(Boolean);
       const { text, data } = one(findCase(c.name), [
@@ -200,12 +232,15 @@ const tools = {
         sources.length && got.same && `${got.same} 个已经在案件里，跳过。`,
         got?.left && `还有 ${got.left} 个没复制完，照样再调一次会接着复制。`,
         sorted && `已分类：${KINDS.map((k) => `${k} ${sorted.moved[k]}`).join('，')}。`,
+        found?.count && `认出 ${found.count} 个可能是已办好的成品，还没有算完成。请律师在面板上点一下，或直接回答对不对；不要替律师确认。`,
+        taken && `律师确认了 ${taken.titles.length} 份，已算完成${taken.titles.length ? `：${taken.titles.map((x) => `《${x}》`).join('')}` : ''}。`,
         sorted?.missing.length && `「${INBOX}」里没有：${some(sorted.missing)}。可能已经分好了。`,
         ...problems,
+        found && pendingText(findCase(c.name)),
         waitingText(c),
       ].filter(Boolean).join('\n'));
       start(findCase(c.name));
-      return { text, data: { ...data, ...(got && { imported: { added: got.added, left: got.left, problems } }) } };
+      return { text, data: { ...data, ...(got && { imported: { added: got.added, left: got.left, problems } }), ...(taken && { said: [`已确认 ${taken.titles.length} 份`, ...taken.failed].join('；') }) } };
     },
   },
   read_file: {
@@ -272,20 +307,20 @@ const tools = {
         for (const m of c.modules) {
           for (const n of m.nodes) {
             const same = modules.find((x) => x.title === m.title)?.nodes.find((x) => x.title === n.title);
-            if (same) Object.assign(same, n.file && writing(n), n.skip && { skip: true });
+            if (same) Object.assign(same, n.file && writing(n), claiming(n), n.skip && { skip: true });
             else if (n.state !== 'todo') lost.push(n.title);
           }
         }
         if (lost.length && !args.replace) throw new Error(`新图里没有这些已有进度的节点：${some(lost)}。先问用户要不要换`);
         if (lost.length) keepOld(c);
         c.modules = checkModules(modules, c.folder);
-        return one(c, `已载入 ${c.modules.length} 个模块、${c.modules.reduce((sum, m) => sum + m.nodes.length, 0)} 个节点。`);
+        return one(c, `已载入 ${c.modules.length} 个模块、${c.modules.reduce((sum, m) => sum + m.nodes.length, 0)} 个节点。${countFiles(c).材料 ? '材料里可能有图上某一份已办好的成品，用 import_files 的 files 带 node 报上来，请律师确认。' : ''}`);
       });
     },
   },
   edit_node: {
     title: '编辑节点',
-    description: '在案件的节点图上加、删一个节点，或改它的标记（set）。只改图，不动文件。',
+    description: '在案件的节点图上加、删一个节点，或改它的标记（set）。只改图，不动文件。律师说某一份已经办好，给 state: done，有文件的带 file；认错了、要重新写，给 state: todo。',
     properties: {
       case: caseName,
       action: { type: 'string', enum: ['add', 'remove', 'set'] },
@@ -294,7 +329,8 @@ const tools = {
       after: text('加在哪个节点后面；不给就加在模块末尾'),
       ...marks,
       skip: flag('本案不需要'),
-      state: { type: 'string', enum: ['todo'], description: '改回未出：下次从空白模板重新写，已有的 Word 留着' },
+      state: { type: 'string', enum: ['todo', 'done'], description: 'done：律师说这份已经办好，律师说了才给。todo：改回未出，或律师说认出的不对；下次从空白模板重新写，已有的文件留着' },
+      file: text('state 是 done 时，成品是「材料」里的哪个文件；会复制进「文书」，原来的不动。没有文件的不给，记为在别处完成'),
     },
     required: ['case', 'action', 'module', 'title'],
     run: (args) => updateCase(args.case, (c) => {
@@ -315,7 +351,8 @@ const tools = {
       if (args.action !== 'remove') {
         const node = m.nodes[find(title)];
         for (const key of ['conditional', 'choice', 'skip']) if (args[key] !== undefined) node[key] = args[key];
-        if (args.state === 'todo') delete node.file;
+        if (args.state === 'todo') undo(node);
+        else if (args.state === 'done') args.file ? claim(c, m, node, args.file) : elsewhere(m, node);
       }
       c.modules = checkModules(c.modules, c.folder);
       return one(c, `${{ add: '已加上', remove: '已删去', set: '已改好' }[args.action]}《${title}》。`);
@@ -458,6 +495,7 @@ const tools = {
     async run(args) {
       const c = findCase(args.case);
       const { node } = locate(c, args.title, args.module);
+      if (node.elsewhere) throw new Error(`《${node.title}》是在别处办好的，工作台里没有文件`);
       if (node.state === 'todo') throw new Error(node.file ? `《${node.title}》的文件不见了：${node.file}` : `《${node.title}》还没有出`);
       await openFile(join(c.folder, ...node.file.split('/')), where(c, node.file));
       return one(c, `已打开《${node.title}》。`);
@@ -470,7 +508,7 @@ const methods = {
     protocolVersion: VERSIONS.includes(protocolVersion) ? protocolVersion : VERSIONS[0],
     capabilities: { tools: {}, resources: {} },
     serverInfo: { name: 'lawyerbench', title: '律师工作台', version: VERSION },
-    instructions: '办案顺序：新建案件、导入材料、载入节点图、下一步。律师要的是少操作，能自己判断的不要问。只说「接着办」的例外：先汇报进度，问要不要写下一份。' +
+    instructions: '办案顺序：新建案件、导入材料、载入节点图、下一步。案件办到一半的，载入图后先认出已办好的，请律师确认，再写下一份。律师要的是少操作，能自己判断的不要问。只说「接着办」的例外：先汇报进度，问要不要写下一份。' +
       '律师说「下一步」、点名要出哪一份、或要改某份文书时，派一个子 agent 去写，不带对话历史，只告诉它案件、文书名和律师这次的原话；派不了就自己写。一次只出一份。',
   }),
   ping: () => ({}),

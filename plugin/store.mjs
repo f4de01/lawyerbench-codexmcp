@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { crc32, openZip } from './archive.mjs';
 import { labels, openDocx, rows, yellowList } from './docx.mjs';
 import { fixPath, isCut } from './names.mjs';
@@ -250,6 +250,14 @@ export const caseFiles = (c, kind) => {
 };
 export const countFiles = (c) => Object.fromEntries([...KINDS, INBOX].map((kind) => [kind, caseFiles(c, kind).length]).filter(([kind, n]) => n || kind !== INBOX));
 
+export const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
+// 要被换掉的那一版，收进「旧版」。
+export function shelve(c, m, node, path) {
+  const old = join(c.folder, DOCS, '旧版', fileName(m.title), `${fileName(node.title)}（${stamp().slice(0, 19).replace('T', ' ').replaceAll(':', '')}）${extname(path)}`);
+  mkdirSync(dirname(old), { recursive: true });
+  copyFileSync(path, old);
+}
+
 export const inside = (path, dir) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
 // 压缩包里的文件，名字照能存进 Windows 的改。
@@ -372,7 +380,12 @@ function renameFiles(c, to) {
       for (const [from, name] of done.moved) if (e.source?.includes(from)) return { ...e, source: e.source.replace(from, () => name) };
       return e;
     };
+    const renamed = new Map(done.moved);
+    const track = (path) => renamed.get(path) ?? path;
     for (const n of now.modules.flatMap((m) => m.nodes)) {
+      if (n.from) n.from = track(n.from);
+      n.refused &&= n.refused.map(track);
+      n.maybe &&= n.maybe.map((x) => ({ ...x, path: track(x.path) }));
       n.used &&= n.used.map((e) => ({ ...follow(e), ...(e.others && { others: e.others.map(follow) }), ...(e.was && { was: e.was.map(follow) }) }));
     }
     return done;
@@ -507,6 +520,7 @@ function progressOf(folder, file) {
   const path = join(folder, ...file.split('/'));
   try {
     const { mtimeMs, size } = statSync(path);
+    if (!/\.docx$/.test(file)) return { state: 'done', yellow: [] };
     let hit = seen.get(path);
     if (hit?.mtimeMs !== mtimeMs || hit.size !== size) {
       const doc = openDocx(readFileSync(path));
@@ -535,11 +549,15 @@ export function keepWritten(folder, file, lines) {
   writeJson(copyPath(folder, file), lines);
   copies.delete(copyPath(folder, file));
 }
-const docFile = (file) => (/^文书\/[^\\]+\.docx$/.test(file ?? '') && !file.split('/').includes('..') ? file : null);
+// Word 由工作台写，或律师办好了导入的；PDF、照片和旧的 .doc 只会是导入的成品。
+export const docFile = (file) => (/^文书\/[^\\]+\.(docx|doc|wps|pdf|jpe?g|png)$/.test(file ?? '') && !file.split('/').includes('..') ? file : null);
 
-export const writing = ({ file, hash, on, used }) => ({ file, hash, on, used });
+export const writing = ({ file, from, hash, on, used }) => ({ file, from, hash, on, used });
+// 不靠文书的进度：elsewhere 是律师说在别处办好了，maybe 是认出来等律师确认的，refused 是律师说不是的。
+export const claiming = ({ elsewhere, maybe, refused }) => ({ ...(elsewhere === true && { elsewhere }), ...(maybe?.length && { maybe }), ...(refused?.length && { refused }) });
+const stateOf = (folder, n) => (n.elsewhere === true ? { state: 'done', yellow: [] } : docFile(n.file) ? progressOf(folder, n.file) : { state: 'todo', yellow: [] });
 // 图只留模块、节点、顺序、三种标记和期限原文；文书和进度只跟着案件走，这时才给 folder。
-// used 是这份文书的依据，hash 是写出时的 Word，on 是写出的时间。
+// from 是成品从哪份材料来的，used 是这份文书的依据，hash 是写出时的 Word，on 是写出的时间。
 export function checkModules(input, folder) {
   if (!Array.isArray(input)) throw new Error('modules 要是一个列表');
   const unique = (titles, where) => {
@@ -557,7 +575,7 @@ export function checkModules(input, folder) {
       ...(folder && n?.skip === true && { skip: true }),
       ...(nfc(n?.deadline) && { deadline: nfc(n.deadline) }),
       ...(folder && docFile(n?.file) && writing(n)),
-      ...(folder && (docFile(n?.file) ? progressOf(folder, n.file) : { state: 'todo', yellow: [] })),
+      ...(folder && n && { ...claiming(n), ...stateOf(folder, n) }),
     })),
   }));
   unique(modules.map((m) => m.title), '模块');

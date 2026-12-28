@@ -2,11 +2,11 @@
 // 只给律师看导入成没成功；写文书的依据仍由模型去查、程序核对，见 evidence.mjs。
 import { existsSync, statSync } from 'node:fs';
 import { basename, extname } from 'node:path';
-import { allFiles, carried, filesIn, open, plainDate, same } from './evidence.mjs';
+import { carried, filesIn, open, plainDate, same } from './evidence.mjs';
 import { probe } from './read.mjs';
-import { INBOX, keepProbes, localText, probesOf, scanMode } from './store.mjs';
+import { INBOX, KINDS, keepProbes, localText, probesOf, scanMode } from './store.mjs';
 
-const filesOf = (c) => [...filesIn(c, [INBOX]), ...allFiles(c)];
+const filesOf = (c) => filesIn(c, [INBOX, ...KINDS]);
 // 分类只是挪地方，所以不认文件夹
 const keyOf = ({ path }) => {
   const { size, mtimeMs } = statSync(path);
