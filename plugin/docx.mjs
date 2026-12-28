@@ -552,13 +552,22 @@ export function settle(doc, olds, value, find) {
   return count;
 }
 
-function markSlots(ps) {
+// 别处写的 Word：没填的占位标黄，回标了几处。等着手签的那条线不算。
+export function markBlanks(doc) {
+  const ps = paragraphs(doc);
+  return markSlots(ps, (p, s) => !/(签字|签名|签章|盖章|签收)[^。]{0,8}$/.test(textOf(p).slice(0, s)));
+}
+function markSlots(ps, wanted = () => true) {
+  let count = 0;
   for (const p of ps) {
     for (const { s, e } of slots(p)) {
       const plain = !runs(p).some((x) => x.e > s && x.s < e && x.r.kids.some((k) => k.tag && !PLAIN.includes(k.tag)));
-      if (plain && !covered(yellowRanges(p), s, e)) change(p, s, e, null, true);
+      if (!plain || covered(yellowRanges(p), s, e) || !wanted(p, s)) continue;
+      change(p, s, e, null, true);
+      count++;
     }
   }
+  return count;
 }
 
 export const STYLES = ['标题', '称谓', '小标题', '正文', '落款'];

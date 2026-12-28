@@ -1,18 +1,18 @@
 // 出文书：给写文书的子 agent 备料，再把它写好的改动落成 Word。值从哪来、对不对，见 evidence.mjs。
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { applyEdits, compose, letterhead, listing, openDocx, paint, plainText, rows, saveDocx, settle } from './docx.mjs';
 import { allFiles, carried, changed, check, docsOf, filesIn, has, lawyerRows, newerFiles, norm, open, same, spans, waiting } from './evidence.mjs';
+import { guard, hintText, hints, maybeText, pendingText } from './claims.mjs';
 import { fixPath } from './names.mjs';
 import { filePages, paged } from './read.mjs';
-import { DOCS, INBOX, fileName, garbled, keepWritten, labelsOf, localText, moveInto, nfc, rowsOf, scanMode, where, writtenOf } from './store.mjs';
+import { DOCS, INBOX, KINDS, fileName, garbled, keepWritten, labelsOf, localText, moveInto, nfc, rowsOf, scanMode, shelve, stamp, where, writtenOf } from './store.mjs';
 
 const builtin = JSON.parse(readFileSync(new URL('./documents.json', import.meta.url), 'utf8'));
 const LAYOUT = new URL('./templates/律所默认版式.docx', import.meta.url);
 
-const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
 const today = () => stamp().slice(0, 10);
 
 // ---- 案件里的文件 ----
@@ -28,10 +28,11 @@ const unsorted = (c, todo) => {
 };
 export function caseFile(c, input) {
   const given = nfc(input).replaceAll('\\', '/');
-  const files = [...allFiles(c), ...waitingFiles(c), ...c.modules.flatMap((m) => m.nodes.filter((n) => n.file).map((n) => ({ name: n.file, path: join(c.folder, ...n.file.split('/')) })))];
+  const files = [...allFiles(c).filter((f) => f.kind !== DOCS), ...waitingFiles(c), ...c.modules.flatMap((m) => m.nodes.filter((n) => n.file).map((n) => ({ name: n.file, path: join(c.folder, ...n.file.split('/')) })))];
   const want = files.some((f) => f.name.endsWith(given)) ? given : nfc(fixPath(given)); // 模型手里可能还是改名前的乱码
   const hits = files.filter((f) => f.name === want);
-  const found = hits.length ? hits : files.filter((f) => f.name.endsWith(`/${want}`));
+  const near = hits.length ? hits : files.filter((f) => f.name.endsWith(`/${want}`));
+  const found = near.length ? near : filesIn(c, KINDS).filter((f) => f.name === want); // 已认领成文书的那份材料
   if (found.length !== 1) throw new Error(`案件里${found.length ? '有几份' : '没有'}「${input}」。不带 path 调用可以列出全部文件`);
   return found[0].path;
 }
@@ -175,9 +176,9 @@ export function decide(c, items) {
 }
 // 律师定了新说法，这份文书里还是旧的，或还标着黄。
 export function due(c, n) {
-  if (n.state === 'todo') return [];
+  if (n.state === 'todo' || !n.used) return [];
   const text = norm(rowsOf(c.folder, n.file).join('\n'));
-  return c.decided.filter((d) => n.used?.some((e) => e.name === d.name)).flatMap(({ name, value, was }) => {
+  return c.decided.filter((d) => n.used.some((e) => e.name === d.name)).flatMap(({ name, value, was }) => {
     const now = norm(value);
     const old = was.filter((w) => !c.decided.some((d) => same(d.value, w)) && !n.used.some((e) => e.name !== name && same(e.value, w)) && has(text.replaceAll(now, '\n'), w));
     if (old.length) return [`${name}由「${old.join('」「')}」改成「${value}」`];
@@ -189,6 +190,7 @@ export function due(c, n) {
 
 export function overview(c, line) {
   const written = c.modules.flatMap((m) => m.nodes.filter((n) => n.file && n.state !== 'todo'));
+  const done = c.modules.flatMap((m) => m.nodes.filter((n) => n.elsewhere));
   const lost = c.modules.flatMap((m) => m.nodes.filter((n) => n.file && n.state === 'todo'));
   const undecided = written.flatMap((n) => asks(c, n).map((a) => `- 《${n.title}》${a.name}：${sayings(a.options)}`));
   const behind = written.flatMap((n) => due(c, n).map((d) => `- 《${n.title}》：${d}`));
@@ -199,9 +201,12 @@ export function overview(c, line) {
     written.length && `已出的文书（律师要看，在面板上点「打开」或用 open_document；不要复制到别处，改了副本案件里不会变）：\n${written.map((n) => {
       const some = n.yellow.slice(0, Math.min(20, Math.max(0, room)));
       room -= some.length;
-      return `- 《${n.title}》${n.state === 'done' ? '完成' : `标黄 ${n.yellow.length} 处`}｜${n.file}${some.map((y) => `\n  · ${y.near}`).join('')}${some.length < n.yellow.length ? '\n  · ……' : ''}`;
+      return `- 《${n.title}》${n.state === 'done' ? '完成' : `标黄 ${n.yellow.length} 处`}${n.from ? '，律师办好后导入的' : ''}｜${n.file}${some.map((y) => `\n  · ${y.near}`).join('')}${some.length < n.yellow.length ? '\n  · ……' : ''}`;
     }).join('\n')}`,
     lost.length && `出过但文件不见了，按没出算：${lost.map((n) => `《${n.title}》`).join('')}`,
+    done.length && `律师说在别处办好了、没有文件的：${done.map((n) => `《${n.title}》`).join('')}`,
+    pendingText(c),
+    hintText(hints(c)),
     behind.length && `律师定了、文书还没跟着改的（请律师在面板上点「更新」，或派子 agent 改）：\n${behind.join('\n')}`,
     undecided.length && `等律师定的（定了用 decide 记，程序会改好 Word）：\n${undecided.join('\n')}`,
     c.decided.length && `律师定过的：\n${c.decided.map((d) => `- ${d.name}：${d.value}（律师 ${d.on}）${d.was.length ? `；没采用：「${d.was.join('」「')}」` : ''}`).join('\n')}`,
@@ -218,10 +223,6 @@ export function dropNote(c, words) {
 // ---- 备料 ----
 
 const sum = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 12);
-const guard = (m, node) => {
-  const chosen = node.choice && m.nodes.find((n) => n !== node && n.choice === node.choice && n.state !== 'todo');
-  if (chosen) throw new Error(`这几份只出一份，已选过《${chosen.title}》。要换，先把它改回未出`);
-};
 // 用哪份空白模板：点名的、案件里同名的、自带的。
 function templateOf(c, node, asked) {
   const own = allFiles(c).filter((f) => f.kind === '模板' && /\.docx$/i.test(f.name));
@@ -261,6 +262,9 @@ const DRAFT = `${RULES}
 - 案件「指引」里有相关要求的，照着写。`;
 
 export async function brief(c, m, node, { template, page }) {
+  if (node.maybe) return `《${node.title}》可能已经办好了，先不写，也不要自己确认。请律师在面板上点一下，或直接回答是不是：\n${maybeText(node)}`;
+  if (node.elsewhere) throw new Error(`律师说《${node.title}》在别处办好了，没有文件。要由工作台写，先用 edit_node 改回未出`);
+  if (node.state !== 'todo' && !node.file.endsWith('.docx')) throw new Error(`《${node.title}》是导入的成品 ${node.file}，不是 .docx，改不了。要改，请律师给 Word 版；要重新写，先用 edit_node 改回未出`);
   const known = builtin.documents[node.title] ?? {};
   let base;
   let head;
@@ -317,17 +321,18 @@ export async function brief(c, m, node, { template, page }) {
     `base: ${base}`,
     head,
     garbled(c) && `${garbledText(c)}，再调一次 next_step`,
-    unsorted(c, '拿得准的先用 import_files 分好，再调一次 next_step；拿不准的不管，在结果里提一句'),
+    unsorted(c, '拿得准的先用 import_files 分好（是图上某一份成品的，带上 node），再调一次 next_step；拿不准的不管，在结果里提一句'),
     `今天是 ${today()}，只用来判断事情先后，不写进文书。`,
     skipped.length && `前面还没出的：${skipped.slice(0, 10).map((n) => `《${n.title}》`).join('')}${skipped.length > 10 ? ` 等 ${skipped.length} 份` : ''}。律师点名先出这份，照样写；这份正好要用到其中哪份的内容时，在结果里提醒一句缺什么。`,
+    node.state === 'todo' && hintText(hints(c, node)),
     node.deadline && `期限原文（不用算日期）：${node.deadline}`,
     `\n# 规矩\n${rules}`,
     c.notes.length && `\n# 律师交代过的\n${c.notes.map((n) => `- ${n}`).join('\n')}`,
     ready.length && `\n# 已核对，直接用\n${ready.join('\n')}`,
     wanting.length && `\n# 这份通常还要用到，到哪里找\n${wanting.join('\n')}`,
     touched.length && `\n# 律师在前面的文书里补的、改的（可以当依据，source 写那份文书）\n${touched.slice(0, 40).join('\n')}${touched.length > 40 ? '\n- ……其余用 find 搜' : ''}`,
-    `\n# 案件里的文件\n${allFiles(c).map((f) => `- ${f.name}${newer.has(f.name) ? '【上次写文书以后新加的，先看有没有新说法】' : ''}`).join('\n') || '还没有'}`,
-    others.length && `\n# 已出的文书\n${others.map(({ n }) => `- ${n.file}`).join('\n')}`,
+    `\n# 案件里的文件\n${allFiles(c).map((f) => `- ${f.name}${newer.has(f.name) ? '【上次写文书以后新加的，先看有没有新说法】' : f.kind === DOCS ? '【律师办好的定稿】' : ''}`).join('\n') || '还没有'}`,
+    others.length && `\n# 已出的文书\n${others.map(({ n }) => `- ${n.file}${n.from && n.state === 'done' ? '【律师办好的定稿】' : ''}`).join('\n')}`,
     list && `\n# 清单\n${list}`,
   ].filter(Boolean).join('\n'), page);
 }
@@ -344,11 +349,7 @@ function put(c, m, node, path, doc, on = new Date().toISOString()) {
   const inUse = `《${node.title}》正在 Word 里开着，没有写。请律师存盘并关掉 Word，再来一次${lock ? `；已经关了的话，删掉文书旁边的这个文件：${basename(lock)}` : ''}`;
   if (existsSync(path) && lock) throw new Error(inUse);
   mkdirSync(dirname(path), { recursive: true });
-  if (existsSync(path)) {
-    const old = join(c.folder, DOCS, '旧版', fileName(m.title), `${fileName(node.title)}（${stamp().slice(0, 19).replace('T', ' ').replaceAll(':', '')}）.docx`);
-    mkdirSync(dirname(old), { recursive: true });
-    copyFileSync(path, old);
-  }
+  if (existsSync(path)) shelve(c, m, node, path);
   const tmp = join(dirname(path), `.${process.pid}.tmp`);
   const out = saveDocx(doc);
   writeFileSync(tmp, out);
@@ -437,7 +438,10 @@ export function writeDocument(c, m, node, { base, edits, draft, missing = [] }, 
   letterhead(doc, all.find((e) => e.name === '管理人机构' && !open(e))?.value);
 
   put(c, m, node, path, doc);
-  if (!again) node.file = target.join('/');
+  if (!again) {
+    node.file = target.join('/');
+    for (const key of ['from', 'maybe', 'elsewhere']) delete node[key];
+  }
   keepWritten(c.folder, node.file, rows(doc));
   const written = norm(plainText(doc));
   node.used = [...entries, ...auto.filter((e) => parts(e).some((v) => has(written, v))), ...mine].map(({ why, settled, ...e }) => e);

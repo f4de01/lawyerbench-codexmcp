@@ -61,6 +61,7 @@
   .sect { display: flex; align-items: baseline; } .sect button.icon { align-self: center; margin: -6px -6px -6px auto; }
   .line .panel { margin: 9px -12px 4px; width: auto; font-weight: 400; } .line .panel .dim { margin-left: 0; }
   .info { margin: 6px 0 2px; } .info summary { font-weight: 400; list-style: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .info summary::-webkit-details-marker { display: none; } .info b { font-weight: 400; color: var(--ink); }
+  .claims .main { margin-top: 10px; } .claims .row button { flex: none; }
   .file { margin-top: 6px; overflow-wrap: anywhere; }
   input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--todo); border-radius: 8px; padding: 4px 8px; }
   /* 提示浮在最下面：不占位置，按钮不移位，滚到哪里都看得见。点一下收起。 */
@@ -222,7 +223,7 @@ async function bring(name, sources) {
   note(added ? `已加进 ${added} 个文件。` : '没有新文件。');
   return true;
 }
-const sortOut = (c) => tell(`「${c.name}」的「待分类」里有 ${c.files.待分类} 个文件，直接分好类，不用再问；拿不准的才问我`);
+const sortOut = (c) => tell(`「${c.name}」的「待分类」里有 ${c.files.待分类} 个文件，直接分好类，不用再问；拿不准的才问我${c.modules.length ? '。里面有已经办好的文书，也对到节点上，等我确认' : ''}`);
 // 几个路径用分号隔开；带引号的（Windows「复制文件地址」）照引号分。
 const splitPaths = (text) => [...text.matchAll(/"([^"]+)"|[^;；"]+/g)].map((m) => (m[1] ?? m[0]).trim()).filter(Boolean);
 
@@ -270,15 +271,16 @@ function nodeView(c, m, n, edit) {
     else edit('remove', m.title, n.title);
   });
   del.onblur = () => { del.textContent = '删'; };
-  const marks = [n.skip && '本案不需要', n.yellow && `标黄 ${n.yellow} 处`, n.state === 'done' && STATE.done, n.due && `要改：${n.due.join('；')}`, !n.skip && n.state === 'todo' && n.conditional && '有这种情形才出', n.choice && '选一份'];
-  const tools = !editing ? (n.state === 'todo' ? [n.skip ? '' : act('出这份', () => ask(c, m, n), 'write')] : [
-    act('打开', () => call('open_document', { case: c.name, module: m.title, title: n.title }, `已打开《${n.title}》`), 'open'),
+  const marks = [n.skip && '本案不需要', n.yellow && `标黄 ${n.yellow} 处`, n.state === 'done' && (n.elsewhere ? '已在别处完成' : STATE.done), n.from && '导入的成品', n.maybe && '可能已办好，等你确认', n.due && `要改：${n.due.join('；')}`, !n.skip && n.state === 'todo' && n.conditional && '有这种情形才出', n.choice && '选一份'];
+  const tools = !editing ? (n.state === 'todo' ? [n.skip || n.maybe ? '' : act('出这份', () => ask(c, m, n), 'write')] : [
+    n.elsewhere ? '' : act('打开', () => call('open_document', { case: c.name, module: m.title, title: n.title }, `已打开《${n.title}》`), 'open'),
     n.state === 'draft' || n.due ? act('更新', () => tell(`「${c.name}」更新《${n.title}》，${[...(n.due ?? []), n.yellow && '黄色处能填的填上'].filter(Boolean).join('，')}。${GO}`), 'update') : '',
   ]) : [
     n.state !== 'todo' ? act('改回未出', () => set({ state: 'todo' }))
       : n.skip ? act('恢复', () => set({ skip: false }))
         : n.conditional ? act('本案有', () => set({ conditional: false }))
           : act('不需要', () => set({ skip: true })),
+    n.state === 'todo' && !n.skip && !n.maybe ? act('已办好', () => set({ state: 'done' })) : '',
     del];
   const off = n.skip || (n.conditional && n.state === 'todo');
   return el('div', { className: `row node${off ? ' off' : ''}` },
@@ -287,6 +289,27 @@ function nodeView(c, m, n, edit) {
       el('div', { className: 'dim', textContent: marks.filter(Boolean).join(' · ') }),
       n.deadline ? el('div', { className: 'dim', textContent: `期限：${n.deadline}` }) : ''),
     ...tools);
+}
+
+// 办到一半的案件：认出来的成品，确认了才算完成。没有就不出现。
+function claimsView(c) {
+  const all = c.modules.flatMap((m) => m.nodes.filter((n) => n.maybe).map((n) => ({ m, n, sure: n.maybe.length === 1 && !n.maybe[0].left && !n.maybe[0].unsure })));
+  if (!all.length) return '';
+  const sure = all.filter((x) => x.sure);
+  const set = (m, n, props, said) => call('edit_node', { case: c.name, action: 'set', module: m.title, title: n.title, ...props }, said);
+  // 只写文件名；几个版本同名、在不同文件夹里的才写全
+  const short = (x) => x.path.split('/').pop();
+  const about = (x, n) => [n.maybe.some((y) => y !== x && short(y) === short(x)) ? x.path.replace(/^材料\//, '') : short(x), x.note, x.left && `还有 ${x.left} 处空着或标黄`, x.unsure && '拿不准'].filter(Boolean).join('，');
+  const named = (text, title) => (b) => { b.setAttribute('aria-label', `${text} ${title}`); return b; };
+  const no = ({ m, n }) => named('不是', n.title)(button(n.maybe.length > 1 ? '都不是' : '不是', () => set(m, n, { state: 'todo' }, `《${n.title}》仍算未出`)));
+  return el('div', { className: 'panel claims' },
+    el('div', { className: 'ask', textContent: `认出以前写过的 ${all.length} 份，等你确认` }),
+    ...sure.map((x) => el('div', { className: 'row fact' }, el('div', { className: 'grow' }, `《${x.n.title}》`, el('div', { className: 'dim', textContent: about(x.n.maybe[0], x.n) })), no(x))),
+    sure.length ? button(all.length > sure.length ? `上面 ${sure.length} 份都对` : '全部对', () => call('import_files', { case: c.name, accept: true }), 'main') : '',
+    ...all.filter((x) => !x.sure).map((x) => el('div', { className: 'fact' },
+      el('div', { className: 'row' }, el('div', { className: 'grow', textContent: `《${x.n.title}》${x.n.maybe.length > 1 ? '有几个版本，选一个' : '是这份吗'}` }), no(x)),
+      ...x.n.maybe.map((f) => button(`用「${about(f, x.n)}」`, () => set(x.m, x.n, { state: 'done', file: f.path }, `已确认《${x.n.title}》`), 'pick')))),
+    el('div', { className: 'dim fact', textContent: '确认后复制进「文书」，原来的文件不动。认错了，点齿轮「编辑节点」，再点那份的「改回未出」。' }));
 }
 
 // 几处说法不一致、写好的文书正好用到的，点一个就定，程序直接改好那份 Word。没有就不出现。
@@ -362,7 +385,7 @@ function caseView(c) {
     if (!await bring(c.name, sources)) shown.adding = true;
   };
   const choose = c.next?.titles.length > 1;
-  const step = (title) => tell(`「${c.name}」下一步，出《${title}》。${GO}`);
+  const step = (title) => c.modules.some((m) => m.title === c.next.module && m.nodes.some((n) => n.title === title && n.maybe)) ? note(`《${title}》可能已经写过了，先在上面确认是不是`) : tell(`「${c.name}」下一步，出《${title}》。${GO}`);
   // 有一段展开着，就是「全部折叠」；全收起了，变成「全部展开」。只改开合，不重画，焦点和填了一半的字都还在。
   const anyOpen = () => c.modules.some((m) => shown.open.has(m.title));
   const fold = iconButton('collapse', '全部折叠', () => {
@@ -403,6 +426,7 @@ function caseView(c) {
       el('div', { className: 'dim path', textContent: `会复制到 ${c.folder || '案件文件夹'}` })) : '',
     editing ? '' : filesView(c),
     shown.trouble ? el('div', { className: 'panel trouble', textContent: shown.trouble }) : '',
+    editing ? '' : claimsView(c),
     editing ? '' : asksView(c),
     c.waiting && !editing ? el('div', { className: 'panel' },
       el('div', { textContent: `待分类 ${c.files.待分类} 个` }),
