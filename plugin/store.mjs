@@ -6,10 +6,12 @@ import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node
 import { crc32, openZip } from './archive.mjs';
 import { labels, openDocx, rows, yellowList } from './docx.mjs';
 import { fixPath, isCut } from './names.mjs';
+import { trash } from './trash.mjs';
 
 const HOME = process.env.LAWYERBENCH_HOME || homedir();
 const CASES = join(HOME, '律师工作台'); // 新案件默认建在这里
 const LIST = join(HOME, '.lawyerbench', '案件列表.json'); // 只记各案件的文件夹路径
+const REMOVED = join(HOME, '.lawyerbench', '移走的案件.json'); // 从列表移走的，同样只记路径；案件文件夹不动
 const GRAPHS = join(HOME, '.lawyerbench', '节点图'); // 用户存下来重复用的图
 const SETTINGS = join(HOME, '.lawyerbench', '设置.json');
 const CASE_FILE = '案件.json';
@@ -128,10 +130,12 @@ export const keepProbes = (folder, more) => locked(probePath(folder), () => writ
 
 // ---- 案件 ----
 
-const folders = () => (existsSync(LIST) ? readJson(LIST) : []);
+const pathsIn = (file) => (existsSync(file) ? readJson(file) : []);
+const folders = () => pathsIn(LIST);
+const removed = () => pathsIn(REMOVED).filter((folder) => !folders().includes(folder));
 
-// 案件文件夹，和各案件导入过的文件夹。
-export const caseFolders = () => folders().flatMap((folder) => {
+// 案件文件夹，和各案件导入过的文件夹。移走的也算，「只用本地」照样管着里面的图。
+export const caseFolders = () => [...folders(), ...removed()].flatMap((folder) => {
   try {
     return [folder, ...(readJson(join(folder, CASE_FILE)).sources ?? [])];
   } catch {
@@ -158,12 +162,25 @@ export function loadCases() {
   return { cases, broken };
 }
 
+// 移走的案件。文件夹已经不在的（多半是律师自己删了）不列。
+export const removedCases = () => removed().flatMap((folder) => {
+  try {
+    return [{ name: nfc(readJson(join(folder, CASE_FILE)).name), folder }];
+  } catch (e) {
+    return e.code === 'ENOENT' ? [] : [{ name: nfc(basename(folder)), folder }];
+  }
+});
+
 export function findCase(name) {
   const { cases } = loadCases();
   const want = nfc(name);
-  const exact = cases.filter((c) => c.name === want);
-  const found = exact.length ? exact : cases.filter((c) => want && c.name.includes(want));
+  const part = (c) => want && c.name.includes(want);
+  let found = cases.filter((c) => c.name === want);
+  const gone = found.length ? [] : removedCases().filter(part);
+  // 说的正是移走的那个，就不去猜名字相近的，免得办到别的案件上。
+  if (!found.length && !gone.some((c) => c.name === want)) found = cases.filter(part);
   if (found.length === 1) return found[0];
+  if (!found.length && gone.length) throw new Error(`${gone.map((c) => `「${c.name}」`).join('')}已从列表移走，文件都在。先问律师要不要找回`);
   throw new Error(cases.length ? `请指明案件：${cases.map((c) => c.name).join('、')}` : '还没有案件，先新建一个。');
 }
 
@@ -214,6 +231,7 @@ export const createCase = (name, folderInput) => locked(LIST, () => {
   const known = folders();
   const file = join(folder, CASE_FILE);
   const opened = existsSync(file);
+  if (opened && !folderInput && removed().includes(folder)) throw new Error(`「${title}」以前移走过，文件都在。要接着办就找回来（首页点齿轮）；要另建一个，请换个名称`);
   if (opened && known.includes(folder)) throw new Error(`这个文件夹已经是案件「${readJson(file).name}」：${folder}`);
   const c = opened ? { ...readJson(file), folder } : { name: title, folder, modules: [], sources: [] };
   if (loadCases().cases.some((x) => x.name === nfc(c.name))) throw new Error(`已有叫「${c.name}」的案件`);
@@ -221,9 +239,85 @@ export const createCase = (name, folderInput) => locked(LIST, () => {
   for (const kind of KINDS) mkdirSync(join(folder, kind), { recursive: true });
   if (!opened) saveCase(c);
   guide(folder, c.name);
-  writeJson(LIST, [...known.filter((x) => x !== folder), folder]);
+  relist(folder, LIST, REMOVED);
   return { case: c, opened };
 });
+
+// 从一张单子挪到另一张。先记上再划掉，中途断了也不会两边都没有。
+function relist(folder, to, from) {
+  writeJson(to, [...pathsIn(to).filter((x) => x !== folder), folder]);
+  if (pathsIn(from).includes(folder)) writeJson(from, pathsIn(from).filter((x) => x !== folder));
+}
+
+// 只认写全的名称，免得移走名字相近的。打不开的案件没有名称，照文件夹认。
+export const removeCase = (name, folder) => locked(LIST, () => {
+  const { cases, broken } = loadCases();
+  const hit = folder ? [...cases, ...broken].find((c) => c.folder === folder) : cases.find((c) => c.name === nfc(name));
+  if (!hit) throw new Error(`列表里没有叫「${nfc(name)}」的案件，名称要写全`);
+  relist(hit.folder, REMOVED, LIST);
+});
+export const restoreCase = (name) => locked(LIST, () => {
+  const want = nfc(name);
+  const hit = removedCases().find((c) => c.name === want);
+  if (!hit) throw new Error(`移走的案件里没有叫「${want}」的，名称要写全`);
+  if (loadCases().cases.some((c) => c.name === want)) throw new Error(`列表里已有叫「${want}」的案件，没有找回`);
+  relist(hit.folder, LIST, REMOVED);
+});
+
+// 完全删除会动哪些：只有工作台自己的那几样。律师另外放在案件文件夹里的不算，列出来、留着不动。
+const LITTER = /^(\.DS_Store|Thumbs\.db|desktop\.ini|\..+\.lock)$/i; // 系统和占位留下的，不用告诉律师
+function doomedIn({ name, folder }) {
+  const all = readdirSync(folder).filter((x) => !LITTER.test(x));
+  const [items, rest] = [all.filter((x) => OWN.includes(nfc(x))), all.filter((x) => !OWN.includes(nfc(x)))];
+  const other = [...folders(), ...removed()].find((x) => x !== folder && items.some((i) => inside(x, join(folder, i))));
+  if (other) throw new Error(`里面还有另一个案件的文件夹，不能这样删：${basename(other)}`);
+  const files = items.flatMap((i) => (statSync(join(folder, i)).isDirectory() ? walk(join(folder, i)).map((f) => `${i}/${f.name}`) : [i]));
+  const code = createHash('sha256').update(JSON.stringify([folder, files, rest])).digest('hex').slice(0, 12);
+  const count = [INBOX, ...KINDS, DOCS].map((kind) => [kind, files.filter((f) => nfc(f).startsWith(`${kind}/`)).length]).filter(([, n]) => n);
+  return { name, folder, items, rest, count: Object.fromEntries(count), code };
+}
+
+const DELETED = '（已删除的案件）';
+// 在办的、移走的都能删。不带 code 只说会删什么；带上刚才给的 code 才删，中间有了变化就不删。
+export function deleteCase(name, code) {
+  const want = nfc(name);
+  const found = [...loadCases().cases, ...removedCases()].filter((c) => c.name === want);
+  if (found.length !== 1) throw new Error(found.length ? `有几个案件都叫「${want}」，请自己到文件夹里删` : `没有叫「${want}」的案件，名称要写全`);
+  const [{ folder }] = found;
+  const doomed = doomedIn(found[0]);
+  if (!code) return doomed;
+  locked(join(folder, CASE_FILE), () => {
+    const now = doomedIn(found[0]);
+    if (now.code !== code) throw new Error('案件里的文件刚有变化，没有删。请再看一遍要删的内容');
+    // 先收进一个文件夹再放进回收站：回收站里只有一项，好认也好还原；有文件正开着就挪不动，照原样放回去。
+    const pile = join(folder, fileName(want) + DELETED);
+    const moved = [];
+    try {
+      mkdirSync(pile);
+      for (const item of now.items) {
+        rename(join(folder, item), join(pile, item));
+        moved.push(item);
+      }
+      trash(pile);
+    } catch (e) {
+      for (const item of moved) rename(join(pile, item), join(folder, item));
+      if (existsSync(pile)) rmdirSync(pile);
+      throw new Error(`没有删，案件照旧：${['EPERM', 'EACCES', 'EBUSY'].includes(e.code) ? '有文件正开着，关掉 Word 等程序再试' : `${e.message}。可以只从列表移走，再自己删掉文件夹`}`);
+    }
+  });
+  locked(LIST, () => {
+    for (const file of [LIST, REMOVED]) if (pathsIn(file).includes(folder)) writeJson(file, pathsIn(file).filter((x) => x !== folder));
+  });
+  try { // 空了就把文件夹也去掉；还有律师的东西，或正被别的程序占着，就留着
+    if (!doomed.rest.length) {
+      for (const x of readdirSync(folder)) if (LITTER.test(x)) rmSync(join(folder, x), { force: true });
+      rmdirSync(folder);
+      // 从回收站还原过的，外面还套着原来那层；也空了就一起去掉
+      if (basename(folder).endsWith(DELETED) && basename(dirname(folder)) === fileName(want)) rmdirSync(dirname(folder));
+    }
+  } catch { /* 留下一个空文件夹，不碍事 */ }
+  return doomed;
+}
 
 // ---- 导入 ----
 

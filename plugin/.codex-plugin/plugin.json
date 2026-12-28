@@ -1,6 +1,6 @@
 {
   "name": "lawyerbench",
-  "version": "0.4.9",
+  "version": "0.4.11",
   "description": "律师工作台：新建案件、导入材料、节点图、出 Word 文书",
   "mcpServers": "./.mcp.json",
   "skills": "./skills/",

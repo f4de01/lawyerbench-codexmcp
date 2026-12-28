@@ -305,6 +305,7 @@ function kept(ocr, path, n, kind) {
   return join(ocr.dir, `${hashes.get(stamp)}-${n}.${kind}`);
 }
 function keep(file, text) {
+  if (!existsSync(join(dirname(dirname(file)), '案件.json'))) return text; // 认到一半，案件被删了
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`; // 同一页可能正被两处一起认
   writeFileSync(tmp, text);
