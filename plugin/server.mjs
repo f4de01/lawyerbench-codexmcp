@@ -8,7 +8,7 @@ import { addNote, asks, brief, caseFile, decide, dropNote, due, garbledText, ope
 import { allFiles, docsOf } from './evidence.mjs';
 import { first, reading, start, stop } from './intake.mjs';
 import { paged, readContent } from './read.mjs';
-import { INBOX, KINDS, LOCAL_ONLY, SCAN_MODES, caseFiles, checkModules, claiming, countFiles, createCase, findCase, graphNames, importFiles, keepOld, loadCases, nfc, ocrFor, readAlpha, readGraph, repairNames, scanMode, sentPages, setScanMode, sortFiles, updateCase, where, writeGraph, writing } from './store.mjs';
+import { INBOX, KINDS, LOCAL_ONLY, SCAN_MODES, caseFiles, checkModules, claiming, countFiles, createCase, deleteCase, findCase, graphNames, importFiles, keepOld, loadCases, nfc, ocrFor, readAlpha, readGraph, removeCase, removedCases, repairNames, restoreCase, scanMode, sentPages, setScanMode, sortFiles, updateCase, where, writeGraph, writing } from './store.mjs';
 
 const CARD = 'ui://lawyerbench/card.html';
 const MIME = 'text/html;profile=mcp-app';
@@ -69,6 +69,14 @@ const one = (c, said, list) => {
     text: [said, line(summary(c))].filter(Boolean).join('\n'),
     data: { case: { ...summary(c), folder: where(c), files: countFiles(c), ...(waiting.length && { waiting }), notes: c.notes, scans: scanMode(), sent: sentPages(c), ...reading(c, list), modules, ...(!modules.length && { graphs: graphNames() }) } },
   };
+};
+// 首页：全部案件，和移走的。
+const home = (said, more) => {
+  const { cases, broken } = loadCases();
+  const list = cases.map(summary);
+  const removed = removedCases().map((c) => c.name);
+  const lines = [said, ...(list.length || broken.length ? [] : ['还没有案件。']), ...list.map(line), ...broken.map((b) => `${b.folder}：${b.error}`), removed.length && `已从列表移走：${removed.join('、')}`];
+  return { text: lines.filter(Boolean).join('\n'), data: { cases: list, broken, removed, ...more } };
 };
 const look = (c) => [overview(c, line(summary(c))), garbledText(c), waitingText(c)].filter(Boolean).join('\n');
 
@@ -169,18 +177,35 @@ const tools = {
         start(c);
         return one(c, outline(c), args.files);
       }
-      const { cases, broken } = loadCases();
-      const list = cases.map(summary);
-      const lines = [...list.map(line), ...broken.map((b) => `${b.folder}：${b.error}`)];
-      return { text: lines.join('\n') || '还没有案件。', data: { cases: list, broken } };
+      return home();
     },
   },
   new_case: {
     title: '新建案件',
-    description: '新建案件，每个案件是本机的一个文件夹。文件夹里已有案件时，把它加回列表。',
-    properties: { name: text('案件名称'), folder: text('用哪个文件夹，完整路径。用户没指定就不给，会建在用户目录的「律师工作台」里') },
+    description: '新建案件，每个案件是本机的一个文件夹。文件夹里已有案件时，把它加回列表。律师要移走、找回或删除案件时给 list。只说「删掉」、没说文件怎么办的，先问他是只从列表移走，还是连文件完全删除；不要用别的办法删文件。',
+    properties: {
+      name: text('案件名称'), folder: text('用哪个文件夹，完整路径。用户没指定就不给，会建在用户目录的「律师工作台」里'),
+      list: { type: 'string', enum: ['移走', '找回', '完全删除'], description: '律师说了才给，这时 name 要写全。移走：不再列出，文件不动，随时能找回；打不开的案件另给 folder。完全删除：连文件放进回收站，要调两次，见 confirm' },
+      confirm: text('完全删除时，第一次不给，会列出要删什么和一个 code；念给律师听，他答应了，再带上这个 code 调一次'),
+    },
     required: ['name'],
     run(args) {
+      if (args.list === '移走') {
+        removeCase(args.name, args.folder);
+        return home(`已把「${args.name}」从列表移走，文件都没有动，随时能找回。`);
+      }
+      if (args.list === '找回') {
+        restoreCase(args.name);
+        return home(`已找回「${args.name}」。`);
+      }
+      if (args.list === '完全删除') {
+        const { code, name, folder, items, rest, count } = deleteCase(args.name, args.confirm);
+        const kept = rest.length ? `文件夹里另有 ${rest.length} 样不是工作台的，留着不动：${some(rest, 5)}。` : '';
+        if (args.confirm) return home(`「${name}」已放进回收站。${kept}`);
+        const what = [Object.entries(count).map(([kind, n]) => `${kind} ${n} 个`).join('、'), '进度记录'].filter(Boolean).join('，和');
+        return home(`还没有删。会把「${name}」放进回收站：${what}（${items.join('、')}）${where({ folder }) && `，在 ${where({ folder })}`}。${kept}律师答应后，带 confirm: ${code} 再调一次。`,
+          { doomed: { name, folder: where({ folder }), what, rest: some(rest, 5), code } });
+      }
       const { case: c, opened } = createCase(args.name, args.folder);
       return one(findCase(c.name), `${opened ? '已加回列表' : '已新建'}${where(c) && `：${where(c)}`}`);
     },
