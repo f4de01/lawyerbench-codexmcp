@@ -1,0 +1,43 @@
+// 用真的服务和真的废纸篓，走一遍：完全删除，进废纸篓，还原，加回来，再删。
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, renameSync, mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+const child = spawn(process.execPath, ['plugin/server.mjs'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+let id = 0;
+const call = async (args, name = 'new_case') => {
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }) + '\n');
+  const { result } = JSON.parse((await lines.next()).value);
+  assert.ok(!result.isError, result.content[0].text);
+  return result.structuredContent;
+};
+const name = '虚构 甲公司';
+const folder = join(homedir(), '律师工作台', name);
+const bin = join(homedir(), '.Trash');
+const inBin = () => readdirSync(bin).map((x) => x.normalize('NFC')).filter((x) => x.includes('已删除的案件'));
+const remove = async () => {
+  const { doomed } = await call({ name, list: '完全删除' });
+  const t = Date.now();
+  const r = await call({ name, list: '完全删除', confirm: doomed.code });
+  console.log(r.message, `${Date.now() - t} 毫秒`);
+  assert.equal(r.cases.length, 0);
+};
+await call({ name });
+writeFileSync('/tmp/裁定书.txt', '虚构');
+await call({ case: name, sources: ['/tmp/裁定书.txt'], files: [{ path: '.', kind: '材料' }] }, 'import_files');
+await remove();
+assert.ok(!existsSync(folder));
+assert.deepEqual(inBin(), [`${name}（已删除的案件）`]);
+assert.equal(readFileSync(join(bin, inBin()[0], '材料/裁定书.txt'), 'utf8'), '虚构');
+console.log('在废纸篓里：', inBin());
+mkdirSync(folder, { recursive: true });
+const back = join(folder, `${name}（已删除的案件）`);
+renameSync(join(bin, inBin()[0]), back);
+assert.equal((await call({ name, folder: back })).case.files.材料, 1);
+await remove();
+assert.ok(!existsSync(folder), '不留空文件夹');
+console.log('通过');
+child.kill();

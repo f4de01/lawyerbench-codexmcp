@@ -1,0 +1,11 @@
+name: mac-trash
+on: { push: { branches: [test/mac-trash] } }
+permissions: { contents: read }
+jobs:
+  trash:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers -productVersion; node -v; node .github/mac-trash.mjs
