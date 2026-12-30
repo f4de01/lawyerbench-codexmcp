@@ -196,7 +196,8 @@ function yellowRanges(p) {
 
 // 占位的形状，先匹配到的赢，所以长的在前。
 const SLOT = /X+年X+月X*日?|（20X{1,2}）|20XX|【[^】\n]*】|X{2,}|×{2,}|＿{2,}|_{3,}|(?<![A-Za-z])X(?=[家元名人份次个件笔项户万亿])/g;
-const slots = (p) => [...textOf(p).matchAll(SLOT)].map((m) => ({ s: m.index, e: m.index + m[0].length, text: m[0] }));
+// 页眉页脚里的一串下划线是分隔线，不是占位
+const slots = (p) => [...textOf(p).matchAll(SLOT)].filter((m) => !/^[_＿]/.test(m[0]) || !marginOf(p)).map((m) => ({ s: m.index, e: m.index + m[0].length, text: m[0] }));
 const covered = (ranges, s, e) => ranges.some(([a, b]) => a <= s && e <= b);
 
 // ---- 表格 ----
@@ -208,7 +209,7 @@ const merged = (tc) => {
 };
 function place(p, tables) {
   const tc = ancestor(p, 'w:tc');
-  if (!tc) return null;
+  if (!tc || marginOf(p)) return null;
   const tr = ancestor(tc, 'w:tr');
   const cells = kids(tr, 'w:tc');
   const n = cells.indexOf(tc);
@@ -229,11 +230,36 @@ export function openDocx(buf) {
   const root = parseXml(part.toString('utf8').replace(/^\uFEFF/, ''));
   const body = all(root, 'w:body')[0];
   if (!body) throw new Error('读不出这件 Word 的正文');
-  return { files, root, body };
+  return { files, root, body, margins: marginsOf(files, root) };
+}
+const on = (n) => !!n && !['0', 'false', 'off'].includes(attr(n, 'w:val'));
+const xmlOf = (files, path) => parseXml((files.get(path)?.toString('utf8') ?? '').replace(/^\uFEFF/, ''));
+// 打印得出来的页眉页脚：首页、偶数页的要启用了才算，免得把看不见的字标黄。
+function marginsOf(files, root) {
+  const targets = new Map(all(xmlOf(files, 'word/_rels/document.xml.rels'), 'Relationship').map((r) => [attr(r, 'Id'), attr(r, 'Target').replace(/^\/?(word\/)?/, 'word/')]));
+  const even = on(all(xmlOf(files, 'word/settings.xml'), 'w:evenAndOddHeaders')[0]);
+  const refs = new Map(); // 这一节没写的，沿用上一节的
+  const found = new Map();
+  for (const sect of all(root, 'w:sectPr').filter((x) => !ancestor(x, 'w:sectPrChange'))) {
+    for (const [tag, name] of [['w:headerReference', '页眉'], ['w:footerReference', '页脚']]) {
+      for (const k of kids(sect, tag)) refs.set(`${name}${attr(k, 'w:type')}`, targets.get(attr(k, 'r:id')));
+      for (const type of ['default', on(kid(sect, 'w:titlePg')) && 'first', even && 'even']) {
+        const path = refs.get(`${name}${type}`);
+        if (files.has(path) && !found.has(path)) found.set(path, { path, name, root: xmlOf(files, path) });
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => (a.name === b.name ? 0 : a.name === '页眉' ? -1 : 1));
 }
 // 文本框在文件里存两份，备用的那份（Fallback）不列
-const paragraphs = (doc) => all(doc.body, 'w:p').filter((p) => !ancestor(p, 'mc:Fallback'));
-export const plainText = (doc) => paragraphs(doc).map(textOf).join('\n');
+const inside = (n) => all(n, 'w:p').filter((p) => !ancestor(p, 'mc:Fallback'));
+// 页眉页脚里空的和只有页码的不列。
+const PAGE_NO = /[第页共\s\p{P}\p{S}\d]/gu;
+const marginLines = (doc) => doc.margins.flatMap(({ name, root }) => inside(root).filter((p) => textOf(p).replace(PAGE_NO, '')).map((p) => ({ p, name })));
+// 正文在前，页眉页脚接在后面。
+const paragraphs = (doc) => [...inside(doc.body), ...marginLines(doc).map(({ p }) => p)];
+const marginOf = (p) => (ancestor(p, 'w:hdr') ? '页眉' : ancestor(p, 'w:ftr') ? '页脚' : '');
+export const plainText = (doc) => inside(doc.body).map(textOf).join('\n');
 
 function mark(text, holes, yellow) {
   const at = new Map();
@@ -253,15 +279,15 @@ export function listing(doc) {
     const text = textOf(p);
     const where = place(p, tables);
     const tag = /^\s*（?注[：:]/.test(text) ? '[说明] ' : !text && where && merged(where.tc) ? '[并在上一行] ' : '';
-    return `p${i} ${where ? `[${where.label}] ${where.column}` : ''}${tag}${mark(text, slots(p), yellowRanges(p)).replaceAll('\n', '⏎')}`; // 一段一行
+    return `p${i} ${marginOf(p) && `[${marginOf(p)}] `}${where ? `[${where.label}] ${where.column}` : ''}${tag}${mark(text, slots(p), yellowRanges(p)).replaceAll('\n', '⏎')}`; // 一段一行
   }).join('\n');
 }
-// 一段一行，黄色处用 ⟪⟫ 标出。
-export const rows = (doc) => paragraphs(doc).map((p) => mark(textOf(p), [], yellowRanges(p)).replaceAll('\n', '⏎'));
+// 一段一行，黄色处用 ⟪⟫ 标出。页眉页脚的注明。
+export const rows = (doc) => paragraphs(doc).map((p) => `${marginOf(p) && `${marginOf(p)}：`}${mark(textOf(p), [], yellowRanges(p)).replaceAll('\n', '⏎')}`);
 // 和上面一一对应：表格里的格子写明是哪一行，三列以上的再写哪一列，如「负责人 · 电话」；其余是空串。
 export const labels = (doc) => paragraphs(doc).map((p) => {
   const tc = ancestor(p, 'w:tc');
-  if (!tc) return '';
+  if (!tc || marginOf(p)) return '';
   const tr = ancestor(tc, 'w:tr');
   const words = (cell) => (cell && cell !== tc ? all(cell, 'w:p').map(textOf).join('').trim().slice(0, 20) : '');
   const at = kids(tr, 'w:tc').indexOf(tc);
@@ -271,22 +297,81 @@ export const labels = (doc) => paragraphs(doc).map((p) => {
 // 每处标黄：原文，和它前后的几个字（律师靠这个在 Word 里找到它）。
 export function yellowList(doc) {
   const tables = all(doc.body, 'w:tbl');
-  const head = doc.files.get(HEADER)?.toString('utf8').includes(FIRM) ? [{ text: FIRM, near: `页眉：${FIRM}` }] : [];
-  return head.concat(paragraphs(doc).flatMap((p) => {
+  return paragraphs(doc).flatMap((p) => {
     const text = textOf(p);
-    const where = place(p, tables)?.label;
+    const where = place(p, tables)?.label ?? marginOf(p);
     return yellowRanges(p).map(([s, e]) => ({
       text: text.slice(s, e),
       near: `${where ? `${where}：` : ''}${s > 12 ? '…' : ''}${text.slice(Math.max(0, s - 12), e + 12)}${e + 12 < text.length ? '…' : ''}`,
     }));
+  });
+}
+// 自带版式的页眉上留着律所名的占位；知道了就填上、去黄。以前填的是 olds 里的，跟着改。
+export const FIRM = '（律所名称）';
+export function letterhead(doc, firm, olds, find) {
+  if (!firm) return;
+  for (const { p } of marginLines(doc)) {
+    if (find(textOf(p), firm).length) continue;
+    for (const v of [FIRM, ...olds]) for (const [s, e] of find(textOf(p), v).reverse()) change(p, s, e, firm, false);
+    freshBox(p);
+  }
+}
+// 页眉页脚里有没有图片、水印：是不是本所的，程序看不出。
+export const pictured = (doc) => [...new Set(doc.margins.filter(({ root }) => ['a:blip', 'v:imagedata', 'v:textpath', 'w:object'].some((t) => all(root, t).length)).map((m) => m.name))];
+// 把 pick(文字, 页眉还是页脚) 挑出的字标黄，回挑出的。
+export function suspect(doc, pick, find) {
+  return paragraphs(doc).flatMap((p) => pick(textOf(p), marginOf(p)).filter((v) => {
+    const hits = find(textOf(p), v);
+    for (const [s, e] of hits) change(p, s, e, null, true);
+    return hits.length;
   }));
 }
-// 自带版式的页眉上留着律所名的占位，知道了就填上、去黄。
-const HEADER = 'word/header1.xml';
-const FIRM = '（律所名称）';
-export function letterhead(doc, firm) {
-  const header = doc.files.get(HEADER)?.toString('utf8');
-  if (firm && header?.includes(FIRM)) doc.files.set(HEADER, Buffer.from(header.replace(FIRM, () => encode(firm)).replace('<w:highlight w:val="yellow"/>', '')));
+
+// 模板是从旧文书改来的：批注、修订、公司名、看不见的页眉页脚都不带进新文书。
+const LEFTOVER = /^(docProps\/(app|custom)\.xml|docProps\/thumbnail\..+|word\/(comments\w*|people)\.xml|word\/_rels\/comments\w*\.xml\.rels)$/;
+export function scrub(doc) {
+  const { files } = doc;
+  const rewrite = (path, tag, keep) => {
+    if (!files.has(path)) return;
+    const root = xmlOf(files, path);
+    all(root, tag).filter((n) => !keep(n)).forEach(drop);
+    files.set(path, Buffer.from(write(root)));
+  };
+  const kept = (dir) => (n) => !LEFTOVER.test(attr(n, 'Target').startsWith('/') ? attr(n, 'Target').slice(1) : dir + attr(n, 'Target'));
+  rewrite('_rels/.rels', 'Relationship', kept(''));
+  rewrite('word/_rels/document.xml.rels', 'Relationship', kept('word/'));
+  rewrite('[Content_Types].xml', 'Override', (n) => !LEFTOVER.test(attr(n, 'PartName').slice(1)));
+  // 所用模板的路径里常有电脑用户名
+  rewrite('word/settings.xml', 'w:attachedTemplate', () => false);
+  rewrite('word/_rels/settings.xml.rels', 'Relationship', (n) => !/attachedTemplate$/.test(attr(n, 'Type') ?? ''));
+  for (const path of [...files.keys()]) {
+    if (LEFTOVER.test(path)) files.delete(path);
+    else if (/^word\/(header|footer)\d*\.xml$/.test(path) && !doc.margins.some((m) => m.path === path)) {
+      const root = xmlOf(files, path);
+      const top = root.kids.find((k) => k.tag);
+      top.kids = [el('w:p')];
+      files.set(path, Buffer.from(write(root)));
+    }
+  }
+  [doc.root, ...doc.margins.map((m) => m.root)].forEach(settled);
+  return doc;
+}
+// 接受全部修订，去掉批注的记号。
+function settled(root) {
+  const gone = all(root, 'w:p').filter((p) => kid(kid(kid(p, 'w:pPr') ?? el(''), 'w:rPr') ?? el(''), 'w:del'));
+  all(root, 'w:tr').filter((tr) => kid(kid(tr, 'w:trPr') ?? el(''), 'w:del')).forEach((tr) => (kids(tr.up, 'w:tr').length > 1 ? drop(tr) : drop(tr.up)));
+  const walk = (n) => {
+    n.kids = n.kids.flatMap((k) => {
+      if (!k.tag) return [k];
+      if (/^w:(del|moveFrom|\w+PrChange|(moveFrom|moveTo|comment)Range(Start|End)|commentReference)$/.test(k.tag)) return [];
+      walk(k);
+      if (!['w:ins', 'w:moveTo'].includes(k.tag)) return [k];
+      k.kids.forEach((x) => { x.up = n; });
+      return k.kids;
+    });
+  };
+  walk(root);
+  gone.filter((p) => !textOf(p) && p.up.kids.includes(p) && !all(p, 'w:drawing').length && !all(p, 'w:pict').length).forEach(removeParagraph);
 }
 
 // 作者、最后修改人这些不带进文书。
@@ -294,6 +379,7 @@ export function saveDocx(doc) {
   const now = new Date().toISOString().replace(/\.\d+/, '');
   const files = new Map(doc.files);
   files.set('word/document.xml', Buffer.from(write(doc.root)));
+  for (const { path, root } of doc.margins) files.set(path, Buffer.from(write(root)));
   if (files.has('docProps/core.xml')) {
     files.set('docProps/core.xml', Buffer.from('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
       '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
@@ -382,7 +468,7 @@ function newRow(tr, cells, yellow) {
 function removeParagraph(p) {
   const blocks = p.up.kids.filter((k) => ['w:p', 'w:tbl'].includes(k.tag));
   const last = p.up.tag === 'w:body' && blocks.at(-1) === p && blocks.at(-2)?.tag === 'w:tbl';
-  const only = p.up.tag === 'w:tc' && kids(p.up, 'w:p').length === 1;
+  const only = ['w:tc', 'w:hdr', 'w:ftr'].includes(p.up.tag) && kids(p.up, 'w:p').length === 1;
   // 这几种整段删了 Word 会报修复，只清空文字
   if (last || only || kid(kid(p, 'w:pPr') ?? el(''), 'w:sectPr')) all(p, 'w:r').forEach(drop);
   else drop(p);
@@ -518,16 +604,18 @@ export function applyEdits(doc, edits, fresh) {
       tail.set(anchor, make);
     }
   }
-  // 文本框改了，备用的那份就过时了，去掉
-  for (const i of [...plans.keys(), ...removed, ...inserts.map((x) => x.i)]) {
-    const box = ancestor(ps[i], 'mc:AlternateContent');
-    if (box) without(box, ['mc:Fallback']);
-  }
+  for (const i of [...plans.keys(), ...removed, ...inserts.map((x) => x.i)]) freshBox(ps[i]);
   removed.forEach((i) => removeParagraph(ps[i]));
   [...rows.keys()].forEach(drop);
   const touched = new Set([...plans.keys()].map((i) => ps[i]));
   inserts.forEach(({ make }) => (make.tag === 'w:p' ? [make] : all(make, 'w:p')).forEach((p) => touched.add(p)));
   markSlots(fresh ? paragraphs(doc) : [...touched]);
+}
+
+// 文本框改了，备用的那份就过时了，去掉
+function freshBox(p) {
+  const box = ancestor(p, 'mc:AlternateContent');
+  if (box) without(box, ['mc:Fallback']);
 }
 
 // 把写着这些值的地方标黄。find 回一个值在一段字里的位置。

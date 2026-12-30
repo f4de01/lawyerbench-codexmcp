@@ -4,6 +4,7 @@ import { existsSync, statSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { carried, filesIn, open, plainDate, same } from './evidence.mjs';
 import { probe } from './read.mjs';
+import { RULES, isBlank, kindsOf, lacking } from './ready.mjs';
 import { INBOX, KINDS, keepProbes, localText, probesOf, scanMode } from './store.mjs';
 
 const filesOf = (c) => filesIn(c, [INBOX, ...KINDS]);
@@ -49,6 +50,7 @@ function factsIn(pages) {
 
 // ---- 试读 ----
 
+const fresh = (got) => (got?.bad || got?.rules === RULES ? got : undefined); // 认法改过的要重读
 const why = (e, ext) => (/password/i.test(e.message) ? '有密码。去掉密码再导入'
   : /\p{Script=Han}/u.test(e.message) ? e.message
     : `打不开，文件可能坏了，或其实不是 ${ext} 文件。在电脑上打开看看，重新存一份再导入`);
@@ -59,7 +61,8 @@ async function tryFile(c, { path }) {
     const ocr = { ...localText(c), until: Infinity, turn };
     const { pages, count, scan } = await probe(path, ocr, (first) => (courtKind(first) < 0 ? 1 : 6));
     if (!scan && !pages.some((x) => x.text.trim())) return { bad: '里面没有文字，可能只有图片。另存为 PDF 再导入' };
-    return { count, scan, facts: factsIn(pages) };
+    const text = pages.map((x) => x.text);
+    return { count, scan, facts: factsIn(pages), rules: RULES, kinds: kindsOf(basename(path), text), ...(isBlank(text) && { blank: true }) };
   } catch (e) {
     return { bad: why(e, extname(path)) };
   }
@@ -88,7 +91,7 @@ export async function start(c) {
     for (;;) {
       const had = probesOf(c.folder);
       const court = (f) => (/裁定|决定|公告/.test(f.name) ? 0 : 1);
-      const todo = filesOf(c).filter((f) => !had[keyOf(f)]).sort((a, b) => court(a) - court(b));
+      const todo = filesOf(c).filter((f) => !fresh(had[keyOf(f)])).sort((a, b) => court(a) - court(b));
       if (!todo.length) return;
       for (const f of todo) {
         await new Promise(setImmediate); // 先收进来的调用好先办
@@ -117,7 +120,7 @@ export function reading(c, wantList) {
   const had = probesOf(c.folder);
   const mode = scanMode();
   const files = filesOf(c).map((f) => {
-    const got = had[keyOf(f)];
+    const got = fresh(had[keyOf(f)]);
     const bad = !!got?.bad || (got?.scan === 'fail' && mode === '只用本地');
     return { name: f.name, kind: f.kind, got, bad, note: !got ? '还没试读' : got.bad ?? [scanNote[got.scan]?.(mode), got.count > 1 && `${got.count} 页`].filter(Boolean).join('，') };
   });
@@ -128,6 +131,13 @@ export function reading(c, wantList) {
     known: known(c, files),
     ...(wantList && { list: [...bad, ...files.filter((f) => !f.bad)].map(({ name, note, bad: failed }) => ({ name, note, ...(failed && { bad: true }) })) }),
   };
+}
+// 每个没出的节点还没认出哪样材料，见 ready.mjs。一份材料都没有时不判断；读不出的不算，还没试读的先看文件名。
+export function lacks(c) {
+  const had = probesOf(c.folder);
+  const files = filesIn(c, ['材料', INBOX]).map((f) => ({ ...f, got: fresh(had[keyOf(f)]) }));
+  if (!files.length) return new Map();
+  return lacking(c.modules, files.filter(({ kind, got }) => !got?.bad && !(got?.blank && kind === INBOX)).flatMap((f) => f.got?.kinds ?? kindsOf(basename(f.name))));
 }
 // 律师定过、写文书时核对过的最先；其次照裁定书、决定书、公告的顺序，同一种里认不清的扫描件排在后面。
 function known(c, files) {

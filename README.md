@@ -4,7 +4,7 @@
 
 <img src="images/case.png" width="420" alt="案件面板：进度、要你定的事、每份文书的状态">
 
-当前版本 0.4.11，试用版。第一次用，请先看[使用手册](使用手册.md)，几分钟就能看完。
+当前版本 0.4.15，试用版。第一次用，请先看[使用手册](使用手册.md)，几分钟就能看完。
 
 ## 安装
 
@@ -25,7 +25,7 @@
 有新版时发这一句，做完后同样完全退出再打开，**并再信任一次钩子**：
 
 ```text
-请打开 https://raw.githubusercontent.com/f4de01/lawyerbench-codexmcp/main/AGENT-SETUP.md ，照「更新」一节，把 Codex 插件「律师工作台」更新到最新版。需要我点的地方，停下来告诉我怎么点。
+请打开 https://raw.githubusercontent.com/f4de01/lawyerbench-codexmcp/main/AGENT-SETUP.md ，照「更新」一节，把 Codex 插件「律师工作台」更新到最新版。做完告诉我版本号、这次改了什么，还有要我自己点的地方（重新信任钩子、旧文书怎样用上新规则）。
 ```
 
 ## 用之前要知道

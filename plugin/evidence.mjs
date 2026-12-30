@@ -71,7 +71,10 @@ export function changed(c, n) {
   const left = new Map();
   for (const line of wrote.map(bare)) left.set(line, (left.get(line) ?? 0) + 1);
   const touched = new Set();
+  const margin = (line) => /^页[眉脚]：/.test(line);
+  const early = !wrote.some(margin); // 0.4.14 以前没留页眉页脚
   rowsOf(c.folder, n.file).map(bare).forEach((line, i) => {
+    if (early && margin(line)) return;
     if (left.get(line)) left.set(line, left.get(line) - 1);
     else if (line.trim()) touched.add(i);
   });

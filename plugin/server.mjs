@@ -6,7 +6,7 @@ import { claim, claimAll, elsewhere, pendingText, propose, undo } from './claims
 import { STYLES } from './docx.mjs';
 import { addNote, asks, brief, caseFile, decide, dropNote, due, garbledText, openFile, overview, readDoc, search, waitingFiles, weigh, writeDocument } from './documents.mjs';
 import { allFiles, docsOf } from './evidence.mjs';
-import { first, reading, start, stop } from './intake.mjs';
+import { first, lacks, reading, start, stop } from './intake.mjs';
 import { paged, readContent } from './read.mjs';
 import { INBOX, KINDS, LOCAL_ONLY, SCAN_MODES, caseFiles, checkModules, claiming, countFiles, createCase, deleteCase, findCase, graphNames, importFiles, keepOld, loadCases, nfc, ocrFor, readAlpha, readGraph, removeCase, removedCases, repairNames, restoreCase, scanMode, sentPages, setScanMode, sortFiles, updateCase, where, writeGraph, writing } from './store.mjs';
 
@@ -40,7 +40,10 @@ function plan(modules) {
 
 function summary(c) {
   const items = plan(c.modules);
-  const next = items.find((x) => x.nodes[0].state === 'todo');
+  const lack = lacks(c);
+  const todo = items.filter((x) => x.nodes[0].state === 'todo');
+  // 材料还没有的先跳过；都没有，仍从最前面那份来
+  const next = todo.find((x) => x.nodes.some((n) => !lack.get(n)?.length)) ?? todo[0];
   return {
     name: c.name,
     total: items.length,
@@ -60,10 +63,13 @@ const line = (s) => `${s.name}：${s.total ? `要出 ${s.total} 份，完成 ${s
 // 面板和 Codex 的模型都读 data；标黄只给每处的位置，太多时截断。
 const one = (c, said, list) => {
   const waiting = caseFiles(c, INBOX).slice(0, 5).map((f) => f.name);
-  const modules = c.modules.map((m) => ({ ...m, nodes: m.nodes.map(({ hash, on, used, yellow, refused, ...n }) => {
+  const lack = lacks(c);
+  const modules = c.modules.map((m) => ({ ...m, nodes: m.nodes.map((node) => {
+    const { hash, on, used, yellow, refused, ...n } = node;
+    const miss = lack.get(node);
     const late = due(c, { ...n, used, yellow });
     const ask = asks(c, { ...n, used });
-    return { ...n, ...(yellow.length && { yellow: yellow.length }), ...(late.length && { due: late }), ...(ask.length && { ask }) };
+    return { ...n, ...(yellow.length && { yellow: yellow.length }), ...(miss && (miss.length ? { lacks: miss.join('、') } : { ready: true })), ...(late.length && { due: late }), ...(ask.length && { ask }) };
   }) }));
   return {
     text: [said, line(summary(c))].filter(Boolean).join('\n'),
@@ -78,7 +84,21 @@ const home = (said, more) => {
   const lines = [said, ...(list.length || broken.length ? [] : ['还没有案件。']), ...list.map(line), ...broken.map((b) => `${b.folder}：${b.error}`), removed.length && `已从列表移走：${removed.join('、')}`];
   return { text: lines.filter(Boolean).join('\n'), data: { cases: list, broken, removed, ...more } };
 };
-const look = (c) => [overview(c, line(summary(c))), garbledText(c), waitingText(c)].filter(Boolean).join('\n');
+// 现在能出哪些，给模型看的。
+function readyText(c) {
+  const all = [...lacks(c)];
+  if (!all.length) return '';
+  const { left } = reading(c).reading;
+  const names = (list) => list.map(([n]) => `《${n.title}》`).join('');
+  const [can, maybe] = [false, true].map((x) => all.filter(([n, miss]) => !miss.length && !!n.conditional === x));
+  const not = all.filter(([n, miss]) => miss.length && !n.conditional);
+  return [
+    `现在能出的（程序按文件名和开头几行认的${left ? `，还有 ${left} 个文件没看完` : ''}；律师问能出哪些时照这里答，拿不准的先打开材料核一下；律师要出没列在这里的，照样写）：${names(can) || '还没有'}`,
+    maybe.length && `材料里有线索，本案有这种情形才出：${names(maybe)}`,
+    not.length && `还没认出材料的${not.length > 8 ? `（共 ${not.length} 份，先列 8 份）` : ''}：\n${not.slice(0, 8).map(([n, miss]) => `- 《${n.title}》：${miss.join('、')}`).join('\n')}`,
+  ].filter(Boolean).join('\n');
+}
+const look = (c) => [overview(c, line(summary(c))), readyText(c), garbledText(c), waitingText(c)].filter(Boolean).join('\n');
 
 const nodeLine = (n) => {
   const marks = [n.skip && '本案不需要', n.conditional && '有这种情形才出', n.choice && `选一份：${n.choice}`, n.state === 'draft' && `标黄 ${n.yellow.length} 处`, n.state === 'done' && (n.elsewhere ? '在别处完成' : '完成'), n.maybe && '可能已办好，等律师确认'];
@@ -149,7 +169,7 @@ function recognize(c, files) {
 const text = (description) => ({ type: 'string', description });
 const flag = (description) => ({ type: 'boolean', description });
 const caseName = text('案件名称，可只写一部分');
-const basis = text('这段话的依据：「依据：名称」或文件路径（要是已核对的或 values 里的，值写在这段话里）、法条（如《企业破产法》第二十五条）或「律师：原话」。自己拟的不写');
+const basis = text('这段话的依据：「依据：名称」或文件路径（要是已核对的或 values 里的，值写在这段话里）、法条（如《企业破产法》第二十五条）或「律师：原话」。自己拟的不写；取料时说了可以写「通行做法」的才写它');
 const marks = {
   conditional: flag('有这种情形才出'),
   choice: text('几份里选一份：同一模块里同组的写同一个组名'),
@@ -501,12 +521,15 @@ const tools = {
           node.yellow.length ? `标黄 ${node.yellow.length} 处：\n${node.yellow.map((y) => `- ${y.near}`).join('\n')}` : '没有标黄。',
           done.doubtful.length && `原文对不上，标了黄：\n${say(done.doubtful)}\n抄错了原文的，重新调 next_step，改好 values 再填一次；扫描件认不清的留给律师。`,
           done.flagged.length && `这几处的值没有依据，标了黄：${some(done.flagged)}。有依据的，重新调 next_step，补上 values 再填一次。`,
+          done.foreign.length && `模板里留着的，不是本案的或没有依据（如别的律所、旧案），标了黄：${some(done.foreign)}。有依据的，重新调 next_step 改成本案的。`,
+          done.pictures.length && `模板的${done.pictures.join('、')}里有图片或水印，工具看不出是不是本所的，请律师打开看一眼（告诉律师这句）。`,
+          done.confirm && `请律师确认（这句没有标黄，要原话带给律师）：${done.confirm}`,
           done.loose && `其中 ${done.loose} 段是自己拟的或依据对不上，工具整段标了黄。确有依据的才补 basis 再写一次，其余留给律师定。`,
           done.missing.length && `没找到或不适用的：${done.missing.map((x) => x.name).join('、')}`,
           done.passed.length && `和法院文书不一致，没有采用（告诉律师一句）：\n${say(done.passed)}`,
           done.spoken.length && `照律师的话写的：\n${say(done.spoken)}`,
           ask.length && `等律师定的，面板上也列着，点一个就改好：\n${ask.map((a) => `- ${a.name}：${a.options.map((o) => `「${o.value}」（${o.source}）`).join('、')}`).join('\n')}`,
-          '如果你是子 agent，只交回三样：一两句结果（带上等律师定的事）、标黄项、文件位置。',
+          '如果你是子 agent，只交回三样：一两句结果（带上等律师定的事和请律师确认的话）、标黄项、文件位置。',
         ].filter(Boolean).join('\n'),
       };
     },
