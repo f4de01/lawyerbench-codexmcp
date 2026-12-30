@@ -50,7 +50,7 @@ codex plugin marketplace add "完整路径"
 
 ```text
 codex plugin add lawyerbench@lawyerbench
-codex plugin list
+codex plugin list --marketplace lawyerbench
 ```
 
 看到 `lawyerbench@lawyerbench` 是 `installed, enabled` 才算装上。把版本号告诉用户，再说「只能由用户本人做的」那几件。
@@ -58,12 +58,22 @@ codex plugin list
 ## 更新
 
 ```text
-codex plugin list
+codex plugin list --marketplace lawyerbench
 codex plugin marketplace upgrade lawyerbench
-codex plugin list
+codex plugin list --marketplace lawyerbench
 ```
 
-第一次和最后一次是为了记下更新前后的版本号，都告诉用户。
+第一次和最后一次是为了记下更新前后的版本号，都告诉用户。版本号没变、命令又报过错的，就是没更新成，不要说成已更新。
+
+**报 `timed out after 30s`**：网慢，`upgrade` 只等 30 秒，要下约 35 MB。不用反复重试，换成下面三句，`add` 没有这个限制，慢的话等几分钟。Mac 的「分支」是 `mac`，Windows 是 `main`：
+
+```text
+codex plugin marketplace remove lawyerbench
+codex plugin marketplace add f4de01/lawyerbench-codexmcp@分支
+codex plugin add lawyerbench@lawyerbench
+```
+
+第一句只去掉下载来源，插件和案件都还在。第二句失败就再运行一次；还不行，照「安装」第 5 步下载 ZIP 的办法添加来源，再运行第三句。
 
 提示它不是 Git 来源（not configured as a Git marketplace），说明当初是下载 ZIP 装的：照「安装」第 5 步重新下载 ZIP，用里面的内容替换用户目录里的 `lawyerbench-plugin`，再运行 `codex plugin add lawyerbench@lawyerbench`。
 
@@ -102,7 +112,7 @@ Windows 上报「文件被占用」（错误 32），是插件的后台进程还
 
 1. 系统版本和芯片类型。
 2. Node.js：Mac 运行 `/bin/zsh -lc 'which node; node -v'`，Windows 运行 `where.exe node` 和 `node -v`。
-3. `codex --version`、`codex plugin list`、`codex mcp list`。
+3. `codex --version`、`codex plugin list --marketplace lawyerbench`、`codex mcp list`。
 4. 调用律师工作台的 `progress` 工具。
 
 | 情况 | 多半是 | 怎么办 |
