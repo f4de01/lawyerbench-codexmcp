@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "lawyerbench",
   "display_name": "律师工作台",
-  "version": "0.4.11",
+  "version": "0.4.15",
   "description": "律师工作台：新建案件、导入材料、节点图、出 Word 文书",
   "author": { "name": "loo0ng" },
   "icon": "assets/logo.png",

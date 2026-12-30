@@ -9,7 +9,7 @@
     --bg: light-dark(#ebf0f5, #1d232b); --panel: light-dark(#f8fafd, #28303a);
     --ink: light-dark(#1d2b3a, #e6ebf1); --ink2: light-dark(#4a5a6b, #a9b5c2);
     --done: light-dark(#2566d0, #5b92ee); --draft: light-dark(#e3b341, #b98a1f);
-    --todo: light-dark(#d6dde5, #434e5b); --warn: light-dark(#974c35, #f0a98f);
+    --todo: light-dark(#d6dde5, #434e5b); --warn: light-dark(#974c35, #f0a98f); --go: light-dark(#16805a, #4fc793);
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 13px/1.5 -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--ink); }
@@ -33,6 +33,10 @@
   summary .dim { float: right; font-weight: 400; margin-left: 8px; }
   .node { padding: 3px 0 3px 14px; align-items: flex-start; }
   .node .dot { margin-top: 4px; } .node button { flex: none; padding: 0 8px; } .node button.icon { padding: 3px 6px; margin-top: -2px; }
+  /* 材料够、现在能出的：绿圈箭头；下一份是实心的 */
+  .go { flex: none; display: inline-flex; color: var(--go); } .go svg { width: 18px; height: 18px; stroke-width: 2; } .node .go { margin: 1px -3px 0; }
+  .go.next svg { fill: var(--go); } .go.next path { stroke: var(--panel); }
+  .tally { gap: 4px; align-items: center; color: var(--go); font-weight: 600; } .tally svg { width: 15px; height: 15px; vertical-align: -3px; margin-right: 3px; }
   .off > :not(button), .off svg { opacity: .65; }
   .pick { display: block; width: 100%; text-align: left; margin-top: 6px; background: var(--bg); }
   .wide { display: block; width: 100%; margin-top: 8px; } .risk { color: var(--warn); font-weight: 600; }
@@ -53,7 +57,7 @@
   .scans { margin-top: 6px; overflow-wrap: anywhere; } .scans .row { gap: 4px; margin-bottom: 2px; } .scans button { padding: 1px 8px; }
   .scans [aria-pressed=true] { background: var(--done); color: light-dark(#fff, #10151b); }
   .path, .trouble { overflow-wrap: anywhere; } .trouble { color: var(--warn); }
-  .node button { color: var(--ink2); } .node button.write { color: var(--done); }
+  .node button { color: var(--ink2); } .node .go ~ button.write { color: var(--done); }
   .fact { margin-top: 10px; overflow-wrap: anywhere; } .ask { color: var(--warn); }
   /* 卡片之间的一行标题，字左右都对齐；能展开的，箭头放在最右 */
   .line { margin: 10px 0 -4px; padding: 5px 12px; font-weight: 600; } .line .dim { margin-left: 8px; font-weight: 400; }
@@ -117,6 +121,7 @@ const ICONS = {
   update: '<path d="M20 11a8 8 0 0 0-14.3-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14.3 4L20 15M20 20v-5h-5"/>',
   collapse: '<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 14h6M7 3h12a2 2 0 0 1 2 2v12"/>',
   expand: '<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M7 14h6M10 11v6M7 3h12a2 2 0 0 1 2 2v12"/>',
+  go: '<circle cx="12" cy="12" r="9.5"/><path d="M8 12h8M12.500 8.500 16 12l-3.500 3.500"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
 };
 const icon = (name) => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`; return t.content; };
@@ -306,6 +311,19 @@ let shown = { name: null, graph: false, open: new Set(), editing: false, adding:
 // 点名出某一份，不用等前面的；几个模块里有同名的才带上模块。
 const ask = (c, m, n) => tell(`「${c.name}」出${c.modules.some((x) => x !== m && x.nodes.some((y) => y.title === n.title)) ? `「${m.title}」里的` : ''}《${n.title}》。${GO}`);
 
+const isNext = (c, m, n) => c.next?.module === m.title && c.next.titles.includes(n.title);
+const goMark = (next) => {
+  const tip = next ? '下一份，材料够了' : '材料够了，现在能出';
+  const e = el('span', { className: `go${next ? ' next' : ''}`, title: tip }, icon('go'));
+  e.setAttribute('role', 'img');
+  e.setAttribute('aria-label', tip);
+  return e;
+};
+// 能出几份。有这种情形才出的不算在数里，图标照样有。
+const tally = (nodes, text = '') => {
+  const n = nodes.filter((x) => x.ready && !x.conditional).length;
+  return n ? el('span', { className: 'dim tally', title: '按文件名和开头几行认的，没有逐份细读。没标的也能出' }, icon('go'), `${text}${n}`) : '';
+};
 function nodeView(c, m, n, edit) {
   const { editing } = shown;
   const act = (text, onclick, name) => {
@@ -320,7 +338,7 @@ function nodeView(c, m, n, edit) {
     else edit('remove', m.title, n.title);
   });
   del.onblur = () => { del.textContent = '删'; };
-  const marks = [n.skip && '本案不需要', n.yellow && `标黄 ${n.yellow} 处`, n.state === 'done' && (n.elsewhere ? '已在别处完成' : STATE.done), n.from && '导入的成品', n.maybe && '可能已办好，等你确认', n.due && `要改：${n.due.join('；')}`, !n.skip && n.state === 'todo' && n.conditional && '有这种情形才出', n.choice && '选一份'];
+  const marks = [n.skip && '本案不需要', n.yellow && `标黄 ${n.yellow} 处`, n.state === 'done' && (n.elsewhere ? '已在别处完成' : STATE.done), n.from && '导入的成品', n.maybe && '可能已办好，等你确认', n.due && `要改：${n.due.join('；')}`, !n.skip && n.state === 'todo' && n.conditional && '有这种情形才出', n.choice && '选一份', n.lacks && `没认出：${n.lacks}`];
   const tools = !editing ? (n.state === 'todo' ? [n.skip || n.maybe ? '' : act('出这份', () => ask(c, m, n), 'write')] : [
     n.elsewhere ? '' : act('打开', () => call('open_document', { case: c.name, module: m.title, title: n.title }, `已打开《${n.title}》`), 'open'),
     n.state === 'draft' || n.due ? act('更新', () => tell(`「${c.name}」更新《${n.title}》，${[...(n.due ?? []), n.yellow && '黄色处能填的填上'].filter(Boolean).join('，')}。${GO}`), 'update') : '',
@@ -333,7 +351,7 @@ function nodeView(c, m, n, edit) {
     del];
   const off = n.skip || (n.conditional && n.state === 'todo');
   return el('div', { className: `row node${off ? ' off' : ''}` },
-    el('i', { className: `dot ${n.state}`, title: STATE[n.state] ?? '' }),
+    n.ready ? goMark(isNext(c, m, n)) : el('i', { className: `dot ${n.state}`, title: STATE[n.state] ?? '' }),
     el('div', { className: 'grow' }, n.title,
       el('div', { className: 'dim', textContent: marks.filter(Boolean).join(' · ') }),
       n.deadline ? el('div', { className: 'dim', textContent: `期限：${n.deadline}` }) : ''),
@@ -446,7 +464,7 @@ function caseView(c) {
   const paint = () => label(fold, ...(anyOpen() ? ['collapse', '全部折叠'] : ['expand', '全部展开']));
   const stages = c.modules.map((m) => {
     const d = el('details', { className: 'panel', open: shown.open.has(m.title) },
-      el('summary', {}, m.title, el('span', { className: 'dim', textContent: `${m.nodes.length} 个节点` })),
+      el('summary', {}, m.title, el('span', { className: 'dim', textContent: `${m.nodes.length} 个节点` }), tally(m.nodes)),
       ...m.nodes.map((n) => nodeView(c, m, n, edit)),
       editing ? field('新节点名称', `在「${m.title}」加节点`, '＋ 加节点', (title) => edit('add', m.title, title)) : '');
     d.ontoggle = () => { shown.open[d.open ? 'add' : 'delete'](m.title); paint(); };
@@ -486,7 +504,7 @@ function caseView(c) {
       el('div', { textContent: '选一张节点图' }),
       ...c.graphs.map((g) => button(g, () => call('load_graph', { case: c.name, graph: g }, `已载入「${g}」`), 'pick')),
       el('div', { className: 'dim', textContent: '没有合适的，就在对话里说明办案流程，或给手册、空白模板、阿尔法流程网页的路径，由模型来建。' }))]),
-    c.modules.length ? el('div', { className: 'line sect' }, '文书', el('span', { className: 'dim', textContent: `要出 ${c.total} 份` }), fold) : '',
+    c.modules.length ? el('div', { className: 'line sect' }, '文书', el('span', { className: 'dim', textContent: `要出 ${c.total} 份` }), tally(c.modules.flatMap((m) => m.nodes), '现在能出 '), fold) : '',
     ...stages,
     editing ? el('div', { className: 'panel' }, field('图的名称，如：个人破产', '存下节点图的名称', '存下这张图，下次再用',
       (name) => call('load_graph', { case: c.name, save_as: name }, `已存为「${name}」`))) : '',

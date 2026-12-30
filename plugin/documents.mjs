@@ -3,14 +3,16 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { applyEdits, compose, letterhead, listing, openDocx, paint, plainText, rows, saveDocx, settle } from './docx.mjs';
+import { FIRM, applyEdits, compose, letterhead, listing, openDocx, paint, pictured, rows, saveDocx, scrub, settle, suspect } from './docx.mjs';
 import { allFiles, carried, changed, check, docsOf, filesIn, has, lawyerRows, newerFiles, norm, open, same, spans, waiting } from './evidence.mjs';
 import { guard, hintText, hints, maybeText, pendingText } from './claims.mjs';
+import { factual, fixedOf, isPractice, isPromise, isSystem } from './fixed.mjs';
 import { fixPath } from './names.mjs';
 import { filePages, paged } from './read.mjs';
 import { DOCS, INBOX, KINDS, fileName, garbled, keepWritten, labelsOf, localText, moveInto, nfc, rowsOf, scanMode, shelve, stamp, where, writtenOf } from './store.mjs';
 
 const builtin = JSON.parse(readFileSync(new URL('./documents.json', import.meta.url), 'utf8'));
+const FIRM_FACT = '管理人机构';
 const LAYOUT = new URL('./templates/律所默认版式.docx', import.meta.url);
 
 const today = () => stamp().slice(0, 10);
@@ -146,16 +148,20 @@ export function decide(c, items) {
   for (const item of items) {
     const [name, value] = [item?.name, item?.value].map(nfc);
     if (!name || !value) throw new Error('decide 每条都要有 name 和 value');
-    const uses = docsOf(c).flatMap(({ m, n }) => (n.used ?? []).filter((e) => e.name === name).map((e) => ({ m, n, e })));
+    // 页眉上留着律所名占位的，还没用过这一项也要填
+    const uses = docsOf(c).flatMap(({ m, n }) => {
+      const used = (n.used ?? []).filter((e) => e.name === name);
+      return (used.length || name !== FIRM_FACT || !n.used ? used : [{ name, value: '' }]).map((e) => ({ m, n, e }));
+    });
     const before = c.decided.find((d) => d.name === name);
     const olds = [...(before ? [before.value, ...before.was] : []), ...uses.flatMap(({ e }) => [e.value, ...(e.others ?? []).map((o) => o.value)])];
-    c.decided = [...c.decided.filter((d) => d !== before), { name, value, on: today(), was: [...new Set(olds)].filter((v) => !same(v, value)) }];
+    c.decided = [...c.decided.filter((d) => d !== before), { name, value, on: today(), was: [...new Set(olds)].filter((v) => v && !same(v, value)) }];
     for (const { m, n, e } of uses) {
       const path = join(c.folder, ...n.file.split('/'));
       const buf = readFileSync(path);
       const doc = openDocx(buf);
       const old = rows(doc);
-      if (!settle(doc, [e.value, ...(e.others ?? []).map((o) => o.value)], value, spans)) continue;
+      if (!settle(doc, [e.value, ...(e.others ?? []).map((o) => o.value), ...(name === FIRM_FACT ? [FIRM] : [])], value, spans)) continue;
       const wrote = writtenOf(c.folder, n.file);
       const mine = n.hash === sum(buf);
       try {
@@ -168,7 +174,7 @@ export function decide(c, items) {
       const now = rows(doc);
       if (wrote) keepWritten(c.folder, n.file, wrote.map((line) => (old.includes(line) ? now[old.indexOf(line)] : line)));
       if (!mine) delete n.hash;
-      n.used[n.used.indexOf(e)] = { name, value, source: `律师 ${today()}`, quote: value };
+      n.used[e.value ? n.used.indexOf(e) : n.used.length] = { name, value, source: `律师 ${today()}`, quote: value };
       said.push(`《${n.title}》已改好`);
     }
   }
@@ -251,6 +257,7 @@ const RULES = `- 没有依据的不填，不推测。依据只有三种：案件
 const FRESH = `${RULES}
 - 逐段看清单：⟦1 …⟧ 是占位，用 fill；空格子直接 fill 段号。没写的占位和空格子由工具标黄，本来就该空着的格子写 leave。
 - 「（债务人名称）」「（如有）」这类给填表人看的提示、几选一的写法，用 replace 去掉或选定（old 照清单上的原文，避开已经用 fill 的占位）；整段不适用的和 [说明] 段用 delete。其余原句不改不添。
+- [页眉][页脚] 和落款也要核对：模板里留着的别的律所、别的案件的名称、地址、电话，用 replace 换成本案的，没有依据的整段 delete；已经是本案管理人的不动。
 - 模板说某件事已经做过、情况属实（已通知、已告知、无异议等），找不到依据的，把那句 highlight。`;
 const AGAIN = `${RULES}
 - 只改黄色处 ⟪…⟫ 和律师点名的地方；点名的要在改动里写 asked；刚写完自己发现写错的，asked 写「自查：错在哪」，律师还没动过才行。其余是律师看过或改过的，不碰。
@@ -258,7 +265,7 @@ const AGAIN = `${RULES}
 - 现在有依据的填上（填了就不黄）；仍没有的不用写，照样留黄。`;
 const DRAFT = `${RULES}
 - 没有空白模板，用 draft 从头写：标题、称谓（如「某某人民法院：」）、正文、落款和日期，一段一条。写成能直接用的文书，不写给律师看的说明。
-- 下面有起草要点的，每一项都要写到；没有的，照这类文书的通行写法，先把有关材料读够再写。缺的写成【…】占位，会标黄；没把握的字（上面说要写 highlight 的）用 ⟪…⟫ 包起来。
+- 照这类文书的通行写法，先把有关材料读够再写。缺的写成【…】占位，会标黄；没把握的字（上面说要写 highlight 的）用 ⟪…⟫ 包起来。
 - 案件「指引」里有相关要求的，照着写。`;
 
 export async function brief(c, m, node, { template, page }) {
@@ -287,11 +294,11 @@ export async function brief(c, m, node, { template, page }) {
     const t = templateOf(c, node, template);
     if (t) {
       const buf = readFileSync(t.path);
-      [base, rules, list] = [`${t.name}|${sum(buf)}`, FRESH, listing(openDocx(buf))];
+      [base, rules, list] = [`${t.name}|${sum(buf)}`, FRESH, listing(scrub(openDocx(buf)))];
       head = `用空白模板 ${t.name}。`;
     } else {
       [base, rules, list] = ['起草|', DRAFT, null];
-      head = `没有找到对应的空白模板。下面「模板」里如果有合用的，带 template 再调一次；没有就从头起草。${known.outline ? `\n起草要点：${known.outline}` : ''}`;
+      head = '没有找到对应的空白模板。下面「模板」里如果有合用的，带 template 再调一次；没有就从头起草。';
     }
   }
   const ready = [];
@@ -327,6 +334,7 @@ export async function brief(c, m, node, { template, page }) {
     node.state === 'todo' && hintText(hints(c, node)),
     node.deadline && `期限原文（不用算日期）：${node.deadline}`,
     `\n# 规矩\n${rules}`,
+    fixedOf(node) && `\n# 这份的固定内容，律师同意不标黄（和上面不一致的，照这里）\n- ${fixedOf(node).rule}。${node.state === 'todo' ? '' : '\n- 以前标黄的这类内容，写 unhighlight。'}`,
     c.notes.length && `\n# 律师交代过的\n${c.notes.map((n) => `- ${n}`).join('\n')}`,
     ready.length && `\n# 已核对，直接用\n${ready.join('\n')}`,
     wanting.length && `\n# 这份通常还要用到，到哪里找\n${wanting.join('\n')}`,
@@ -360,6 +368,26 @@ function put(c, m, node, path, doc, on = new Date().toISOString()) {
   }
   node.hash = sum(out);
   node.on = on;
+}
+
+// 模板里留着的别家律所、旧案的字，标黄。正文只认律所名；页眉页脚里还认公司、法院、案号，
+// 写着别家律所的整段标，没写本所的连地址、电话也标。
+const PLAIN_WORDS = /^.*(委托|聘请|选聘|聘任|指定|所在|所属|担任|接受|管理人|债务人|债权人|申请人|其他|有关|相关|或者|以及|由|向|或|和|与|及|的|为|是|在|该|本|各|某|经)/u;
+const named = (text, kinds) => [...text.matchAll(new RegExp(`[\\p{Script=Han}()]{2,30}?(?:${kinds})`, 'gu'))].map(([x]) => x).filter((x) => x.replace(new RegExp(`(${kinds})$`), '').replace(PLAIN_WORDS, '').length > 1);
+function strangers(doc, firm, known) {
+  const values = known.split('\n').filter((v) => v.length > 1).sort((a, b) => b.length - a.length);
+  const left = (text) => values.reduce((t, v) => t.replaceAll(v, '\n'), norm(text));
+  const others = (text, kinds) => named(left(text), kinds).map((x) => x.replace(/^[()]+/, '')).filter((x) => !values.some((v) => v.endsWith(x)));
+  const FIRMS = '律师事务所|会计师事务所';
+  const margins = rows(doc).filter((row) => /^页[眉脚]：/.test(row)).map((row) => row.slice(3));
+  const alien = margins.some((x) => others(x, FIRMS).length);
+  const ours = !!firm && margins.some((x) => has(norm(x), firm));
+  return suspect(doc, (text, margin) => {
+    if (!margin) return others(text, FIRMS);
+    const contact = /\d{7,}|\d{3,4}-\d{7,8}|[路街道巷]\d+号|law|attorney|律师/i.test(norm(text));
+    if (alien || (!ours && contact)) return [text];
+    return [...others(text, `${FIRMS}|公司|法院`), ...[...text.matchAll(DATA)].map(([x]) => x).filter((x) => !(ours && /^\d+$/.test(x)) && !has(known, x))];
+  }, spans);
 }
 
 export function writeDocument(c, m, node, { base, edits, draft, missing = [] }, { entries, auto, passed }) {
@@ -398,12 +426,16 @@ export function writeDocument(c, m, node, { base, edits, draft, missing = [] }, 
   // 自己拟的内容也算没有依据：新写的话要有 basis，而且里面真有那处查到的值；拿不出或对不上的整段标黄。limit 是不写依据也行的字数。
   const files = [...allFiles(c).map((f) => f.name), ...docsOf(c).map(({ n }) => n.file)].map(norm);
   let loose = 0;
+  const fixed = fixedOf(node);
+  // 通行做法里夹着的案件事实，一句一句看
+  const alleged = (text) => { const x = rest(text); return factual(x) && !x.split(/[。;,:、\n]/).every((y) => !y || has(quotes, y)); };
   const invented = ({ text = '', old = '', asked = '', basis }, limit) => {
     const from = norm(basis);
     if (/^律师:|《[^》]+》第[^条]{1,12}条/.test(from) || all.some((e) => !e.unsure && (from.includes(norm(e.name)) || files.some((f) => from.includes(f) && norm(e.source).includes(f))) && parts(e).some((v) => has(norm(text), v)))) return false;
+    if (isPractice(fixed, basis) && !alleged(text)) return false;
     if (/^(特此|此致|附件|附:)/.test(norm(text)) && text.length <= 30) return false;
     const had = [old, asked].map(norm).join('\n');
-    const fresh = rest(text.replace(/【[^】]*】|⟪[^⟫]*⟫/g, '')).split(/[。;,:、\n]/).filter((x) => x && !had.includes(x) && !has(quotes, x)).join('');
+    const fresh = rest(text.replace(/【[^】]*】|⟪[^⟫]*⟫/g, '')).split(/[。;,:、\n]/).filter((x) => x && !had.includes(x) && !has(quotes, x) && !isSystem(fixed, x)).join('');
     if (fresh.length <= limit) return false;
     loose++;
     return true;
@@ -412,9 +444,10 @@ export function writeDocument(c, m, node, { base, edits, draft, missing = [] }, 
   if (kind === '起草') {
     if (!draft?.length || edits) throw new Error('没有空白模板，只交 draft');
     doc = openDocx(readFileSync(LAYOUT));
-    compose(doc, draft.map((d) => ({
+    const each = (d) => d.text.split(/(⟪[^⟫]*⟫|【[^】]*】)/).map((part, i) => (i % 2 ? part : part.replace(/[^。；;]+[。；;]?/g, (x) => (invented({ ...d, text: x }, 0) ? `⟪${x}⟫` : x)))).join('');
+    compose(doc, draft.map((d) => (typeof d?.text === 'string' && isPractice(fixed, d.basis) ? { ...d, text: each(d) } : d)).map((d) => ({
       ...d,
-      text: typeof d?.text !== 'string' ? d?.text : invented(d, (d.style ?? '正文') === '正文' ? 0 : 20) ? `⟪${d.text.replace(/[⟪⟫]/g, '')}⟫` : d.text.split(/(⟪[^⟫]*⟫|【[^】]*】)/)
+      text: typeof d?.text !== 'string' ? d?.text : !isPractice(fixed, d.basis) && invented(d, (d.style ?? '正文') === '正文' ? 0 : 20) ? `⟪${d.text.replace(/[⟪⟫]/g, '')}⟫` : d.text.split(/(⟪[^⟫]*⟫|【[^】]*】)/)
         .map((part, i) => (i % 2 ? part : part.replace(DATA, (v) => (doubt(v) ? `⟪${v}⟫` : v)))).join(''),
     })));
   } else {
@@ -423,8 +456,11 @@ export function writeDocument(c, m, node, { base, edits, draft, missing = [] }, 
     const buf = readFileSync(own);
     if (sum(buf) !== hash) throw new Error('底稿变了（律师可能刚改过），请重新调 next_step 再写');
     doc = openDocx(buf);
+    if (!again) scrub(doc);
     const untouched = node.hash === hash; // 上次写出后律师没动过
-    applyEdits(doc, edits.map((e) => {
+    const lines = rows(doc);
+    const kept = (e) => e?.op !== 'highlight' || again || !isPromise(fixed, e.old ?? lines[Number(/^p(\d+)$/.exec(e.at)?.[1])] ?? '');
+    applyEdits(doc, edits.filter(kept).map((e) => {
       if (!e || e.highlight) return e;
       const self = e.asked?.startsWith('自查');
       if (self && !untouched) e = { ...e, asked: undefined };
@@ -435,7 +471,11 @@ export function writeDocument(c, m, node, { base, edits, draft, missing = [] }, 
     }), !again);
   }
   paint(doc, doubted.filter((v) => !tiny(v)), spans);
-  letterhead(doc, all.find((e) => e.name === '管理人机构' && !open(e))?.value);
+  const firm = all.find((e) => e.name === FIRM_FACT && !open(e))?.value;
+  const before = [...(c.decided.find((d) => d.name === FIRM_FACT)?.was ?? []), ...(again ? node.used ?? [] : []).filter((e) => e.name === FIRM_FACT).map((e) => e.value)];
+  letterhead(doc, firm, before.filter((v) => !same(v, firm)), spans);
+  const foreign = again || kind === '起草' ? [] : strangers(doc, firm, known);
+  const pictures = again || kind === '起草' || kind.startsWith('自带/') ? [] : pictured(doc);
 
   put(c, m, node, path, doc);
   if (!again) {
@@ -443,10 +483,10 @@ export function writeDocument(c, m, node, { base, edits, draft, missing = [] }, 
     for (const key of ['from', 'maybe', 'elsewhere']) delete node[key];
   }
   keepWritten(c.folder, node.file, rows(doc));
-  const written = norm(plainText(doc));
+  const written = norm(rows(doc).join('\n'));
   node.used = [...entries, ...auto.filter((e) => parts(e).some((v) => has(written, v))), ...mine].map(({ why, settled, ...e }) => e);
   delete node.skip;
-  return { path: where(c, node.file), flagged: [...flagged], loose, doubtful: entries.filter((e) => e.unsure), passed, missing: again ? [] : missing, spoken: entries.filter((e) => norm(e.source).startsWith('律师:')) };
+  return { path: where(c, node.file), flagged: [...flagged], foreign, pictures, loose, confirm: fixed?.confirm, doubtful: entries.filter((e) => e.unsure), passed, missing: again ? [] : missing, spoken: entries.filter((e) => norm(e.source).startsWith('律师:')) };
 }
 
 // ---- 打开 ----
