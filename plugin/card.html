@@ -37,12 +37,22 @@
   .go { flex: none; display: inline-flex; color: var(--go); } .go svg { width: 18px; height: 18px; stroke-width: 2; } .node .go { margin: 1px -3px 0; }
   .go.next svg { fill: var(--go); } .go.next path { stroke: var(--panel); }
   .tally { gap: 4px; align-items: center; color: var(--go); font-weight: 600; } .tally svg { width: 15px; height: 15px; vertical-align: -3px; margin-right: 3px; }
+  /* 编辑时点开的那个节点 */
+  button.node { width: 100%; text-align: left; } button.node[aria-expanded=true] { background: color-mix(in srgb, var(--done) 16%, transparent); }
+  .editbox { margin: 2px 0 6px 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg); } .editbox input { background: var(--panel); } .editbox button { background: var(--panel); }
+  .ins { display: block; width: 100%; height: 14px; padding: 0; line-height: 14px; font-size: 11px; text-align: center; color: var(--ink2); } .ins:is(:hover, :focus-visible) { color: var(--done); }
+  button.stage { font-weight: 600; } .stage .dim { font-weight: 400; }
+  .wrap { flex-wrap: wrap; } .wrap > .dim { width: 100%; white-space: pre-line; } .wrap .field { width: 100%; margin: 0; } .menu[open] { width: 100%; order: 1; } .menu button { display: block; margin-top: 4px; } .menu summary { cursor: pointer; }
+  .editbox > .dim { margin-top: 8px; } .editbox > .dim:first-child { margin-top: 0; } .editbox > .row { margin-top: 2px; }
   .off > :not(button), .off svg { opacity: .65; }
   .pick { display: block; width: 100%; text-align: left; margin-top: 6px; background: var(--bg); }
   .wide { display: block; width: 100%; margin-top: 8px; } .risk { color: var(--warn); font-weight: 600; }
   .field { margin-top: 6px; } .field input { min-width: 0; scroll-margin-top: 90px; } .field button { flex: none; }
   .form { padding: 14px; } .form .main { width: 100%; padding: 7px; }
-  .form label { display: block; margin-top: 10px; } .form input { display: block; width: 100%; margin: 4px 0; padding: 7px 10px; } .form .main { margin-top: 14px; }
+  .group { margin-top: 14px; font-weight: 600; } .form .person { margin-top: 6px; } .form .person input { width: auto; margin: 0; }
+  .into { display: flex; align-items: center; gap: 8px; font-weight: 600; } .into::after { content: "›"; margin-left: auto; color: var(--ink2); } .into .dim { font-weight: 400; } .editbox .into { text-align: left; font-weight: 400; overflow-wrap: anywhere; }
+  .tick { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+  .form label:not(.row) { display: block; margin-top: 10px; } .form input:not([type=checkbox]) { display: block; width: 100%; margin: 4px 0; padding: 7px 10px; } .form .main { margin-top: 14px; }
   /* 图标按钮：指针放上或键盘选中时，在正下方浮出说明；到底了就放在上方，见 iconButton。 */
   svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   button.icon { position: relative; flex: none; display: flex; padding: 6px; color: var(--ink2); }
@@ -55,9 +65,9 @@
   .brand { gap: 6px; font-weight: 600; } .brand svg { color: var(--done); }
   .count { margin: 14px 4px 4px; align-items: baseline; } .count b { font-size: 34px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; } .count .icon { align-self: center; }
   .scans { margin-top: 6px; overflow-wrap: anywhere; } .scans .row { gap: 4px; margin-bottom: 2px; } .scans button { padding: 1px 8px; }
-  .scans [aria-pressed=true] { background: var(--done); color: light-dark(#fff, #10151b); }
+  :is(.scans, .editbox) [aria-pressed=true] { background: var(--done); color: light-dark(#fff, #10151b); }
   .path, .trouble { overflow-wrap: anywhere; } .trouble { color: var(--warn); }
-  .node button { color: var(--ink2); } .node .go ~ button.write { color: var(--done); }
+  .node button { color: var(--ink2); } .node button.title { padding: 0; color: inherit; background: none; text-align: left; } .node .go ~ button.write { color: var(--done); }
   .fact { margin-top: 10px; overflow-wrap: anywhere; } .ask { color: var(--warn); }
   /* 卡片之间的一行标题，字左右都对齐；能展开的，箭头放在最右 */
   .line { margin: 10px 0 -4px; padding: 5px 12px; font-weight: 600; } .line .dim { margin-left: 8px; font-weight: 400; }
@@ -68,7 +78,8 @@
   .info { margin: 6px 0 2px; } .info summary { font-weight: 400; list-style: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .info summary::-webkit-details-marker { display: none; } .info b { font-weight: 400; color: var(--ink); }
   .claims .main { margin-top: 10px; } .claims .row button { flex: none; }
   .file { margin-top: 6px; overflow-wrap: anywhere; }
-  input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--todo); border-radius: 8px; padding: 4px 8px; }
+  input, select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--todo); border-radius: 8px; padding: 4px 8px; }
+  select { width: 100%; margin-top: 4px; }
   /* 提示浮在最下面：不占位置，按钮不移位，滚到哪里都看得见。点一下收起。 */
   #note { position: fixed; inset: auto 12px 12px; z-index: 2; padding: 8px 12px; border-radius: 10px; background: var(--ink); color: var(--panel); box-shadow: 0 2px 10px #0004; overflow-wrap: anywhere; cursor: pointer; }
   #note.bad { background: var(--warn); }
@@ -107,6 +118,8 @@ const el = (tag, props = {}, ...kids) => {
   e.append(...kids);
   return e;
 };
+// 正在等律师点第二下的按钮。它在的时候不刷新，免得问到一半被冲掉，见 refresh。
+const sure = (b) => Object.assign(b, { sure: true });
 const note = (text = '', bad = false) => { $('note').textContent = text; $('note').className = bad ? 'bad' : ''; };
 $('note').onclick = () => note();
 const button = (text, onclick, className = '') => el('button', { type: 'button', textContent: text, onclick, className });
@@ -137,7 +150,7 @@ const iconButton = (name, text, onclick, className = '') => {
 };
 
 let busy = false;
-let current = {}; // 正在看哪一页，刷新时照它取
+let current = { name: 'progress', arguments: {} }; // 正在看哪一页，刷新时照它取
 let drawn = '';
 let refreshing = false;
 let following = 0;
@@ -148,7 +161,7 @@ async function call(name, args, said) {
   try {
     const result = await request('tools/call', { name, arguments: args });
     if (result.isError) note(result.content?.[0]?.text ?? '出错了', true);
-    else { show(result); note([said, result.structuredContent?.said].filter(Boolean).join('。')); return result.structuredContent; }
+    else { if (['case', 'cases', 'firm', 'library', 'flow', 'pack', 'unpack'].some((key) => result.structuredContent?.[key])) show(result); note([said, result.structuredContent?.said].filter(Boolean).join('。')); return result.structuredContent; }
   } catch (e) {
     note(`这一下没有成功：${e.message}。可以直接在对话里打字说。`, true);
   } finally {
@@ -185,15 +198,15 @@ const bar = (c) => {
     el('span', { className: 'dim', textContent: `${c.done + c.draft} / ${c.total}` }));
 };
 const upcoming = (c) => el('div', { className: 'dim', textContent:
-  !c.total ? '还没有节点图'
+  !c.total ? '还没有流程图'
     : !c.next ? '没有下一份了'
       : c.next.titles.length > 1 ? `下一份：${c.next.module} › ${c.next.titles.length} 份里选一份`
         : `下一份：${c.next.module} › ${c.next.titles[0]}` });
 
-// 一个输入框加一个按钮，回车也算点。
-function field(placeholder, label, text, submit) {
-  const input = el('input', { className: 'grow', placeholder, ariaLabel: label });
-  const go = () => input.value.trim() && submit(input.value.trim(), input);
+// 一个输入框加一个按钮，回车也算点。原来有字、清空了再点，也算交。
+function field(placeholder, label, text, submit, value = '') {
+  const input = el('input', { className: 'grow', placeholder, ariaLabel: label, defaultValue: value });
+  const go = () => (input.value.trim() || value) && submit(input.value.trim(), input);
   input.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) go(); };
   return el('div', { className: 'row field' }, input, button(text, go));
 }
@@ -218,7 +231,7 @@ function manageView(data) {
     el('div', { className: 'fact' }, `会放进回收站：${doomed.what}。`),
     doomed.folder ? el('div', { className: 'dim path', textContent: doomed.folder }) : '',
     el('div', { className: 'dim path', textContent: `「材料」「文书」这几个文件夹里的都会删，包括你后来自己放进去的。${doomed.rest ? `不是工作台的留着不动：${doomed.rest}。` : ''}导入前的原件在别处的，不受影响。` }),
-    act('确认完全删除', name, () => change(name, '完全删除', `「${name}」已放进回收站`, { confirm: doomed.code }), 'pick risk'),
+    sure(act('确认完全删除', name, () => change(name, '完全删除', `「${name}」已放进回收站`, { confirm: doomed.code }), 'pick risk')),
     act('取消', name, () => pick('')),
   ];
   const chosen = (key) => picked === key;
@@ -258,6 +271,156 @@ function listView(data) {
     }),
     ...broken.map((b) => el('div', { className: 'panel dim', textContent: `${b.folder}：${b.error}` })),
     cases.length ? '' : el('div', { className: 'panel form' }, el('div', { textContent: `${removed.length ? '没有在办的案件' : '还没有案件'}。填个名称，给出材料所在的文件夹，就能开始。` }), button(removed.length ? '新建案件' : '新建第一个案件', create, 'main')),
+    into('我的流程', `${data.flowCount} 张`, () => call('my_flow', {})),
+    into('律所信息', '', () => call('firm_info', {})),
+  ];
+}
+
+// 点进去是另一页的一行，hint 是底下的小字。
+function into(text, hint, go) {
+  const b = button('', go, 'panel into');
+  b.setAttribute('aria-label', text);
+  b.append(el('div', { className: 'grow' }, text, hint ? el('div', { className: 'dim', textContent: hint }) : ''));
+  return b;
+}
+// 「我的流程」一页：上面是我的，下面是自带的。
+const flowHint = (x) => `${x.stages} 个阶段 · ${x.nodes} 个节点 · ${x.templates} 份模板${x.lack ? `，缺 ${x.lack} 份` : ''}${x.yours ? ` · 你给它配过 ${x.yours} 份模板` : ''}`;
+const libraryView = ({ mine, builtin, broken }) => [
+  el('div', { className: 'row head' }, button('‹ 全部案件', () => call('progress', {}))),
+  el('div', { className: 'line sect' }, '我的流程'),
+  ...mine.map((x) => into(x.name, flowHint(x), () => call('my_flow', { flow: x.id }))),
+  ...broken.map((x) => el('div', { className: 'panel dim path', textContent: `读不出来，没有列进去：${x}` })),
+  mine.length ? '' : el('div', { className: 'panel dim', textContent: '还没有。在案件的「编辑流程」最下面能把图连同模板存下来；也可以点开一张自带的，另存成自己的，或在下面新建一张空白的。' }),
+  el('div', { className: 'line sect' }, '自带的', el('span', { className: 'dim', textContent: '不能改，能另存' })),
+  ...builtin.map((x) => into(x.name, flowHint(x), () => call('my_flow', { flow: x.name }))),
+  el('div', { className: 'panel' }, field('流程名称，如：合同审查', '新流程的名称', '新建空白流程', async (name) => {
+    const r = await call('my_flow', { action: 'new', name });
+    if (r) { shown.editing = true; $('view').replaceChildren(...flowView(r.flow)); }
+  })),
+  el('div', { className: 'panel' }, el('div', { textContent: '导入流程包' }), field('.流程包 文件的完整路径', '流程包的位置', '看看里面', (file) => call('my_flow', { action: 'import', file }))),
+  exportPicks(mine, builtin),
+  button('打开所在文件夹', () => call('my_flow', { action: 'open_folder' })),
+];
+// 导出流程包：勾选，看一眼装了什么，再导出。都是工具直接做。
+function exportPicks(mine, builtin) {
+  const yours = builtin.reduce((sum, x) => sum + (x.yours ?? 0), 0);
+  const tick = (title) => el('input', { type: 'checkbox', ariaLabel: `导出${title}` });
+  const line = (box, title, hint) => el('label', { className: 'row' }, box, el('div', { className: 'grow' }, title, el('div', { className: 'dim', textContent: hint })));
+  const boxes = mine.map((x) => ({ x, box: tick(`「${x.name}」`) }));
+  const own = tick('给自带图配的模板');
+  return el('details', { className: 'panel' }, el('summary', {}, '导出流程包'),
+    el('div', { className: 'dim', textContent: '勾选要装进去的，合成一个文件，给别的电脑用。案件的进度、文书都不装。' }),
+    ...boxes.map(({ x, box }) => line(box, x.name, flowHint(x))), line(own, '给自带图配的模板', yours ? `只有你换过的 ${yours} 份` : '还没有配过'),
+    button('看看会装什么', () => call('my_flow', { action: 'export', flows: boxes.filter(({ box }) => box.checked).map(({ x }) => x.id), builtin: own.checked }), 'main'));
+}
+// 导入流程包：先看里面有什么，撞上本机的选怎么办，要点头的模板勾了才用。
+function unpackView({ file, list, office, blank }) {
+  const line = (text, className = 'dim') => el('div', { className: `${className} path`, textContent: text });
+  const ticks = [];
+  const ways = [];
+  const template = (t) => {
+    const box = t.ask && el('input', { type: 'checkbox', ariaLabel: `用包里的《${t.title}》` });
+    if (box) ticks.push({ key: t.key, box });
+    return el('div', { className: 'node' }, box ? el('label', { className: 'row' }, box, el('div', { className: 'grow' }, `用包里的《${t.title}》`)) : t.title, line(t.file),
+      t.ask ? line(`${t.ask}。勾了才用包里这份`, 'ask') : '', t.bad ? line(t.bad, 'ask') : t.same ? line('和本机的一样') : '', ...(t.lines ?? []).map((l) => line(l.text, l.warn ? 'ask' : 'dim')));
+  };
+  const panel = (x) => {
+    const way = x.differ && el('select', { ariaLabel: `「${x.name}」怎么办` }, ...[['', '请选一样'], ['整张换掉', '整张换掉，旧的进回收站'], ['另起名字', '另起名字，两张都留'], ['不导入', '这张不导入']].map(([value, textContent]) => el('option', { value, textContent })));
+    const name = way && el('input', { className: 'grow', placeholder: '另起名字的，写新名称', ariaLabel: `「${x.name}」的新名称` });
+    if (way) ways.push({ x, way, name });
+    return el('div', { className: 'panel' }, el('div', { className: 'name', textContent: x.builtin ? `给自带的「${x.name}」配的模板` : x.name }), line(`${x.builtin ? '' : `${x.nodes} 个节点 · `}${x.templates.length} 份模板`),
+      ...(way ? [line(`本机已有「${x.local}」，差别：${x.differ}`, 'ask'), line('整张换掉：在办案件的图不变，没出的文书用新模板，已出的不变。'), way, el('div', { className: 'row field' }, name)] : []),
+      el('details', { open: x.templates.length < 6 || x.templates.some((t) => t.ask || t.bad) }, el('summary', {}, '每份模板的检查结果'), ...x.templates.map(template)));
+  };
+  const adopt = blank?.length && el('select', { ariaLabel: '包里的律所信息' }, ...[['', '请选一样'], ['采用', `采用，填上空着的${blank.join('、')}`], ['不用', '不用']].map(([value, textContent]) => el('option', { value, textContent })));
+  const go = () => {
+    if (adopt && !adopt.value) return note('包里的律所信息，先选采用还是不用', true);
+    if (ways.some(({ way, name }) => !way.value || (way.value === '另起名字' && !name.value.trim()))) return note('本机已有的那几张，先选怎么办；另起名字的写上新名称', true);
+    return call('my_flow', { action: 'import', file, confirm: true, choices: ways.map(({ x, way, name }) => ({ flow: x.id, way: way.value, ...(way.value === '另起名字' && { name: name.value.trim() }) })), take: ticks.filter(({ box }) => box.checked).map(({ key }) => key), ...(adopt && { firm: adopt.value === '采用' }) });
+  };
+  return [
+    el('div', { className: 'row head' }, button('‹ 我的流程', () => call('my_flow', {}))),
+    ...list.map(panel),
+    office ? el('div', { className: 'panel' }, el('div', { className: 'name', textContent: '包里带着律所信息' }), line(office), adopt ? line('你填过的不会动。') : line('你都填过了，不会动。'), adopt || '') : '',
+    el('div', { className: 'panel' }, button('导入', go, 'main'), line('现在还什么都没导入。')),
+  ];
+}
+function packView({ flows, builtin, firm, list, office, none, path }) {
+  const withOffice = el('input', { type: 'checkbox', checked: !!firm, disabled: !!path, ariaLabel: '带上律所信息' });
+  const line = (text, className = 'dim') => el('div', { className: `${className} path`, textContent: text });
+  return [
+    el('div', { className: 'row head' }, button('‹ 我的流程', () => call('my_flow', {}))),
+    ...list.map((x) => el('div', { className: 'panel' }, el('div', { className: 'name', textContent: x.builtin ? `给自带的「${x.name}」配的模板` : x.name }),
+      line(`${x.builtin ? '' : `${x.nodes} 个节点 · `}带上 ${x.templates} 份模板${x.ready ? `，另外 ${x.ready} 份用自带的` : ''}`),
+      x.lost.length ? line(`${x.lost.map((t) => `《${t}》`).join('')}的模板找不到了或打不开，没法带`, 'ask') : '',
+      line(x.seen.length ? `里面有这些，给别人之前看一眼：${x.seen.join('、')}` : '流程和模板里没有认出公司、律所、案号、电话'))),
+    office ? el('label', { className: 'panel row' }, withOffice, el('div', { className: 'grow' }, '带上律所信息', line(office), line('负责人和团队成员不带。'))) : '',
+    none ? line(none) : '',
+    el('div', { className: 'panel' }, ...(path
+      ? [line(path, ''), button('打开所在文件夹', () => call('my_flow', { action: 'open_exports' }), 'main')]
+      : [line('案件的进度、文书和负责人、团队成员的信息不装。'), button('导出', () => call('my_flow', { action: 'export', flows, builtin, firm: withOffice.checked, confirm: true }), 'main')])),
+  ];
+}
+// 删流程要点两下：第一下去问哪些案件在用，列出来再点才删。
+function doomedFlow(f, act) {
+  if (!f.doomed) return [button('删除这张流程', () => act('delete'))];
+  return [
+    el('div', { className: 'ask path', textContent: f.doomed }),
+    el('div', { className: 'row wrap' }, sure(button('确认删除', () => act('delete', { confirm: true }), 'pick risk')), button('不删', () => call('my_flow', { flow: f.id }))),
+  ];
+}
+// 一张流程。自带的没有 id，只能看、能另存。
+function flowView(f) {
+  if (shown.name !== f.id) shown = newShown(f.id, true, f.modules.map((m) => m.title));
+  const redraw = () => { note(); $('view').replaceChildren(...flowView(f)); };
+  const flip = () => { shown.editing = !shown.editing; shown.at = shown.gap = ''; redraw(); };
+  if (shown.editing) {
+    const edit = editOf(f);
+    return [
+      el('div', { className: 'row head' }, button(`‹ ${f.name}`, flip), el('span', { className: 'grow' }), f.undo ? undoButton(f) : '', button('完成', flip, 'main')),
+      el('div', { className: 'panel' }, el('div', { className: 'name', textContent: f.name }), el('div', { className: 'dim', textContent: '改图不影响在办的案件；模板换了，它们还没出的那一份跟着用新的。' })),
+      ...f.modules.map((m) => editStage(f, m, edit, redraw)), addStage(edit), batchDoor(f),
+    ];
+  }
+  const act = (action, props) => call('my_flow', { action, flow: f.id ?? f.name, ...props });
+  return [
+    el('div', { className: 'row head' }, button('‹ 我的流程', () => call('my_flow', {}))),
+    el('div', { className: 'panel' }, el('div', { className: 'name', textContent: f.name }), el('div', { className: 'dim', textContent: flowHint(f) }),
+      ...(f.id ? [button('编辑这张流程', flip, 'main'), field('', '流程名称', '改名', (name) => name !== f.name && act('rename', { name }), f.name), button('复制一张', () => act('copy')), button('导出', () => call('my_flow', { action: 'export', flows: [f.id] })), ...doomedFlow(f, act)]
+        : [el('div', { className: 'dim', textContent: '自带的，不能改，会随插件更新。要改，先另存一张。' }), field(`流程名称，如：${f.name}（本所版）`, '流程名称', '另存为我的流程', (name) => act('copy', { name }))])),
+    ...f.modules.map((m) => el('details', { className: 'panel', open: f.modules.length < 4 }, el('summary', {}, m.title, el('span', { className: 'dim', textContent: `${m.nodes.length} 个节点` })),
+      ...m.nodes.map((n) => el('div', { className: 'node' }, n.title, ...[[n.conditional && '有这种情形才出', n.choice && `选一份：${n.choice}`, tplLine(n.template), n.template.lost && `原来用的「${n.template.lost}」找不到了`].filter(Boolean).join(' · '), n.deadline && `期限：${n.deadline}`].filter(Boolean).map((textContent) => el('div', { className: 'dim', textContent })))))),
+  ];
+}
+
+// 律所信息：填一次，以后的案件都能用。
+function firmView(firm) {
+  const keep = {};
+  const whole = (key, label) => el('label', {}, label, keep[key] = el('input', { defaultValue: firm[key] ?? '', ariaLabel: label }));
+  const one = (label, { name = '', phone = '' } = {}) => {
+    const x = { name: el('input', { className: 'grow', defaultValue: name, placeholder: '姓名', ariaLabel: `${label}姓名` }), phone: el('input', { className: 'grow', defaultValue: phone, placeholder: '电话', ariaLabel: `${label}电话` }) };
+    return { x, row: el('div', { className: 'row person' }, x.name, x.phone), get: () => ({ name: x.name.value, phone: x.phone.value }) };
+  };
+  const lead = one('负责人', firm.lead);
+  const several = (title, had = []) => {
+    const all = [];
+    const box = el('div', {});
+    const more = (who) => { all.push(one(`${title} ${all.length + 1} `, who)); box.append(all.at(-1).row); };
+    had.forEach(more);
+    const add = button('＋ 加一位', () => { more(); all.at(-1).x.name.focus(); });
+    add.setAttribute('aria-label', `加一位${title}`);
+    return { view: [el('div', { className: 'group' }, title), box, add], get: () => all.map((p) => p.get()) };
+  };
+  const [members, contacts] = [several('团队成员', firm.members), several('联系人', firm.contacts)];
+  return [
+    el('div', { className: 'row head' }, button('‹ 全部案件', () => call('progress', {}))),
+    el('div', { className: 'panel form' },
+      el('div', { className: 'name', textContent: '律所信息' }),
+      el('div', { className: 'dim', textContent: '填一次，以后的案件都能用。不填也照常用。某个案件另有写法的，以那个案件为准。' }),
+      whole('name', '律所名称'), whole('address', '地址'), whole('phone', '电话'), whole('postcode', '邮编'),
+      el('div', { className: 'group' }, '负责人'), lead.row, ...members.view, ...contacts.view,
+      el('div', { className: 'dim', textContent: '要去掉一位，把姓名和电话都清空再保存。' }),
+      button('保存', () => call('firm_info', { ...Object.fromEntries(Object.entries(keep).map(([k, x]) => [k, x.value])), lead: lead.get(), members: members.get(), contacts: contacts.get() }, '已保存'), 'main')),
   ];
 }
 
@@ -306,10 +469,13 @@ function newView() {
 }
 
 const STATE = { done: '完成', draft: '已出，有标黄要处理', todo: '未出' };
-let shown = { name: null, graph: false, open: new Set(), editing: false, adding: false };
+// seen 是看进度时点开的那份文书，at 是编辑时展开着的那个节点或阶段，gap 是正在哪个空当加节点，same 是加的和「已移除」里的同名、等律师选；people 是要先问本案用哪几位，without 是去掉了勾的，save 是正要存成我的流程、等律师点头的
+const newShown = (name, graph, open) => ({ name, graph, open: new Set(open), editing: false, adding: false, seen: '', at: '', gap: '', same: '', people: false, without: new Set(), save: null });
+let shown = newShown(null, false);
 
-// 点名出某一份，不用等前面的；几个模块里有同名的才带上模块。
-const ask = (c, m, n) => tell(`「${c.name}」出${c.modules.some((x) => x !== m && x.nodes.some((y) => y.title === n.title)) ? `「${m.title}」里的` : ''}《${n.title}》。${GO}`);
+// 点名出某一份，不用等前面的；几个阶段里有同名的才带上阶段。
+const called = (c, m, n) => `${c.modules.some((x) => x !== m && x.nodes.some((y) => y.title === n.title)) ? `「${m.title}」里的` : ''}《${n.title}》`;
+const askFor = (c, m, n, verb = '出') => tell(`「${c.name}」${verb}${called(c, m, n)}。${GO}`);
 
 const isNext = (c, m, n) => c.next?.module === m.title && c.next.titles.includes(n.title);
 const goMark = (next) => {
@@ -324,38 +490,230 @@ const tally = (nodes, text = '') => {
   const n = nodes.filter((x) => x.ready && !x.conditional).length;
   return n ? el('span', { className: 'dim tally', title: '按文件名和开头几行认的，没有逐份细读。没标的也能出' }, icon('go'), `${text}${n}`) : '';
 };
-function nodeView(c, m, n, edit) {
-  const { editing } = shown;
-  const act = (text, onclick, name) => {
-    const b = name ? iconButton(name, text, onclick, name) : button(text, onclick);
-    b.setAttribute('aria-label', `${text} ${n.title}`);
+const actor = (n) => (text, onclick, name) => {
+  const b = name ? iconButton(name, text, onclick, name) : button(text, onclick);
+  b.setAttribute('aria-label', `${text} ${n.title}`);
+  return b;
+};
+const tplLine = (t) => (t.kind ? `${t.kind}的　${t.file}` : '没有模板，会从头起草');
+// 看进度时，模板只标例外；别处办好的、导入的成品用不着模板。
+const tplMark = (n) => !n.skip && !n.elsewhere && !n.from && (n.template.lost ? '模板找不到了' : !n.template.kind ? '从头起草' : [n.template.kind === '本案' && '本案的模板', n.template.newer && '自带的有新版'].filter(Boolean).join(' · '));
+function nodeText(n, title = n.title) {
+  const marks = [n.skip && '本案不需要', n.yellow && `标黄 ${n.yellow} 处`, n.state === 'done' && (n.elsewhere ? '已在别处完成' : STATE.done), n.from && '导入的成品', n.maybe && '可能已办好，等你确认', n.old && '这份是用旧模板写的', n.due && `要改：${n.due.join('；')}`, !n.skip && n.state === 'todo' && n.conditional && '有这种情形才出', n.choice && `选一份：${n.choice}`, n.lacks && `没认出：${n.lacks}`, tplMark(n), n.unknown && '材料够不够，没有判断', n.behind && '文件名还没跟上，关掉正开着的文件就好'];
+  return el('div', { className: 'grow' }, title,
+    el('div', { className: 'dim', textContent: marks.filter(Boolean).join(' · ') }),
+    n.confirm ? el('div', { className: 'dim', textContent: `请看一眼：${n.confirm}` }) : '',
+    n.deadline ? el('div', { className: 'dim', textContent: `期限：${n.deadline}` }) : '');
+}
+const dot = (n) => el('i', { className: `dot ${n.state}`, title: STATE[n.state] ?? '' });
+const faded = (n) => (n.skip || (n.conditional && n.state === 'todo') ? ' off' : '');
+function nodeView(c, m, n, redraw) {
+  const act = actor(n);
+  const open = shown.seen === n.id;
+  const title = button(n.title, () => { shown.seen = open ? '' : n.id; redraw(); }, 'title');
+  title.setAttribute('aria-expanded', open);
+  const tools = n.state === 'todo' ? [n.skip || n.maybe ? '' : act('出这份', () => (n.askPeople ? holdFor(c, n.title) : askFor(c, m, n)), 'write')] : [
+    n.elsewhere ? '' : act('打开', () => call('open_document', { case: c.name, module: m.title, title: n.title }, `已打开《${n.title}》`), 'open'),
+    n.state === 'draft' || n.due ? act('更新', () => n.askPeople ? holdFor(c, n.title) : tell(`「${c.name}」更新《${n.title}》，${[...(n.due ?? []), n.yellow && '黄色处能填的填上'].filter(Boolean).join('，')}。${GO}`), 'update') : '',
+  ];
+  const row = el('div', { className: `row node${faded(n)}` }, n.ready ? goMark(isNext(c, m, n)) : dot(n), nodeText(n, title), ...tools);
+  return open ? el('div', {}, row, el('div', { className: 'editbox dim' }, el('div', { className: 'path', textContent: `模板：${tplLine(n.template)}` }), el('div', { className: 'row wrap' }, n.template.kind ? openTemplate(c, n) : '', actor(n)(n.template.kind ? '换模板' : '加模板', () => toTemplate(c, n))))) : row;
+}
+// c 是案件，或正在编辑的流程
+const subject = (c) => (c.flow ? { flow: c.id } : { case: c.name });
+const openTemplate = (c, n) => actor(n)('打开模板', () => call('open_document', { ...subject(c), title: n.title, id: n.id, template: true }));
+// 一个节点的模板，单独一页，分三步：现在用的、选文件、检查。从编辑时的小表或点开的文书名进来，退回去那个节点还开着，页面在原来的位置。
+let backTo = 0;
+let picking = 'now';
+async function toTemplate(c, n) {
+  const at = document.documentElement.scrollTop;
+  picking = 'now';
+  if (await call('template', { ...subject(c), id: n.id })) { backTo = at; document.documentElement.scrollTop = 0; }
+}
+function templateView(c, t) {
+  const ask = (props) => call('template', { ...subject(c), id: t.id, ...props });
+  const step = (on) => { picking = on; note(); $('view').replaceChildren(...templateView(c, t)); };
+  const go = async (on, props) => { // 没成功就还在这一步
+    const was = picking;
+    picking = on;
+    if (!await ask(props)) picking = was;
+  };
+  const rewrite = () => {
+    const m = c.modules.find((x) => x.nodes.some((y) => y.id === t.id));
+    const n = m.nodes.find((x) => x.id === t.id);
+    return n.askPeople ? holdFor(c, n.title) : askFor(c, m, n, '用新模板重写');
+  };
+  const top = (text, go) => el('div', { className: 'row head' }, button(`‹ ${text}`, go));
+  const sheet = (title, ...kids) => el('div', { className: 'panel form' }, el('div', { className: 'name', textContent: `《${t.title}》的模板` }), el('div', { className: 'dim', textContent: title }), ...kids);
+  const line = (text, className = 'dim') => el('div', { className: `${className} path`, textContent: text });
+  // 办过的成品要以后都用：请模型先看一遍、列出旧案内容。换模板时只有这里往对话里发话
+  const always = (text, kind) => button(text, () => (t.check?.finished ? tell(`${c.flow ? `我的流程「${c.name}」里的` : `「${c.name}」`}${called(c, c.modules.find((m) => m.nodes.some((n) => n.id === t.id)), t)}以后都用这份模板：${t.check.from}。它像是办过的文书，先看一遍，列出旧案内容，我来定清空哪些。`) : go('now', { ...(t.check ? { file: t.check.from } : { copy: true }), use: '以后都用' })), kind);
+  const where = (props) => {
+    if (c.flow) return [always('用这份', 'main'), line('用这张流程的案件，还没出的这一份也跟着换。已出的不变。')];
+    return [el('div', { className: 'row wrap' }, button('只用在本案', () => go('now', { ...props, use: '本案' }), 'main'), t.only ? '' : always('以后都用这份')),
+    line(t.only ? `${t.only}。` : `「以后都用」写进${c.source.kind === '自带' ? '给自带图配的模板，自带的图照旧更新' : `我的流程「${c.source.name}」`}；用它的案件还没出的这一份，也跟着换。已出的不变。`)];
+  };
+  if (t.past) {
+    const boxes = t.past.map((x) => ({ x, box: el('input', { type: 'checkbox', checked: true, ariaLabel: `清空 ${x.text}` }) }));
+    return [top('现在用的', () => ask({})), sheet('清空旧案内容', line(t.file, ''), line('这像是办过的文书。勾上的清掉，变成要填的空；原件不动。'),
+      ...boxes.map(({ x, box }) => el('label', { className: 'row' }, box, el('span', { className: 'grow path' }, x.text), el('span', { className: 'dim', textContent: `【${x.is}】${x.count > 1 ? ` ${x.count} 处` : ''}` }))),
+      button('清空勾选的，存下来', () => go('now', { file: t.from, use: '以后都用', clear: boxes.filter(({ box }) => box.checked).map(({ x }) => ({ text: x.text, is: x.is })) }), 'main'),
+      line('存下来以后都用，用它的案件还没出的这一份，也跟着换。已出的不变。'))];
+  }
+  if (t.check) {
+    const { file, from, lines } = t.check;
+    return [top('选文件', () => go('pick')), sheet('检查', line(file, ''),
+      ...lines.map((x) => line(x.warn ? x.text : `✓ ${x.text}`, x.warn ? 'ask' : 'dim')),
+      ...where({ file: from }))];
+  }
+  if (picking === 'copy') return [top('现在用的', () => step('now')), sheet('在自带的基础上改', line('复制一份成自己的，打开在 Word 里改，存盘就生效。自带的那份不变。'), ...where({ copy: true }))];
+  if (picking === 'pick') {
+    return [top('现在用的', () => step('now')), sheet('选文件',
+      ...(t.choices.length ? [line('本案「模板」里已有的，点一个'), ...t.choices.map((file) => button(file, () => ask({ file }), 'pick'))] : []),
+      line(`${t.choices.length ? '或' : ''}粘贴一份 Word 的完整路径，不用改文件名`), field('如 D:\\模板\\本所-接管方案.docx', '模板文件的路径', '用这个', (file) => ask({ file })))];
+  }
+  return [
+    top(shown.editing ? '编辑流程' : '案件', async () => { if (await (c.flow ? call('my_flow', subject(c)) : call('progress', subject(c)))) document.documentElement.scrollTop = backTo; }),
+    sheet('现在用的', line(tplLine(t), ''),
+      t.lost ? line(`原来用的「${t.lost}」找不到了`, 'ask') : '',
+      t.bad ? line(`打不开：${t.bad}`, 'ask') : t.kind ? line(`认出 ${t.blanks} 处要填的空`) : '',
+      t.left ? line(`留着别的案件的内容，出文书时会清掉或标黄：${t.left}`, 'ask') : '',
+      t.kind ? line(t.kind === '自带' ? '打开的是只读副本，改不到自带的那份。' : `打开的是原件，改完存盘就生效${t.kind === '本案' ? '' : '，用这张流程的案件都跟着变'}。`) : '',
+      el('div', { className: 'row wrap' }, t.kind ? openTemplate(c, t) : '', t.kind === '自带' ? button('在它的基础上改', () => (c.flow ? ask({ copy: true }) : step('copy'))) : '', button(t.kind ? '换模板' : '加模板', () => step('pick'), 'main')),
+      t.newer ? line('自带的那份更新过，你用的是自己的，没有跟着变。', 'ask') : '', t.newer ? button('打开自带的新版', () => call('open_document', { ...subject(c), title: t.title, id: t.id, template: true, builtin: true })) : '',
+      t.old ? line('已出的这份是用旧模板写的。重写时旧的留底，你填过、改过的带过去。', 'ask') : '', t.old ? el('div', { className: 'row wrap' }, button('用新模板重写', rewrite)) : '',
+      t.prev ? button(t.prev.always ? '以后都换回上一份' : '换回上一份', () => ask({ back: '上一份' })) : '', t.prev ? line(t.prev.kind ? tplLine(t.prev) : '没有模板，从头起草') : '',
+      t.base ? button(`${t.base.always ? '以后都' : ''}${t.base.kind ? `换回${t.base.kind}的` : '从头起草'}`, () => ask({ back: '来源' })) : '', t.base?.file ? line(t.base.file) : ''),
+  ];
+}
+// 编辑小表里的一栏，里面什么都没有就不出现。
+const part = (title, ...kids) => (kids.some(Boolean) ? [el('div', { className: 'dim', textContent: title }), el('div', { className: 'row wrap' }, ...kids)] : []);
+const menu = (title, items) => el('details', { className: 'menu' }, el('summary', {}, title), ...items);
+const arrows = (act, list, x, set) => [['上移', 'up', 0], ['下移', 'down', list.length - 1]].map(([text, move, end]) => {
+  const b = act(text, () => set({ move }));
+  b.disabled = list.indexOf(x) === end;
+  return b;
+});
+// 沙箱里不能弹确认框，所以删除要点两下，第二下之前写明会怎样。
+function twice(act, why, go, [ask, yes, no] = ['删', '确认删除', '不删']) {
+  const box = el('div', { className: 'row wrap' });
+  const first = act(ask, () => { box.replaceChildren(el('div', { className: 'dim', textContent: why }), sure(act(yes, go)), act(no, () => box.replaceChildren(first))); });
+  box.append(first);
+  return box;
+}
+const hasWork = (n) => !!(n.file || n.elsewhere);
+const doomed = (n, c) => (c.flow ? `《${n.title}》从流程里去掉。在办的案件不变，能撤销。${c.shut ? `有 ${c.shut} 个案件打不开，在用的话没法替它们留模板。` : ''}` : !hasWork(n) ? `《${n.title}》没出过文书，直接删掉。` : n.file && n.state === 'todo' ? `《${n.title}》出过文书，但 Word 找不到了（${n.file}）；节点放进「已移除」，能恢复。` : n.file ? `《${n.title}》出过文书：Word 留在原处（${n.file}），节点放进「已移除」，能恢复。` : `《${n.title}》在别处办好了，放进「已移除」，能恢复。`);
+const resetView = (c, edit) => el('div', { className: 'panel' }, twice((text, onclick) => button(text, onclick),
+  `流程图变回「${c.source.name}」现在的样子。写过而那张图里没有的放进「已移除」；写好的 Word 都不动，用的模板不变。这一步也能撤销。`,
+  () => edit('reset'), ['恢复成来源的样子', '确认恢复', '算了']));
+// 把这张图连模板存成「我的流程」。先列出会带上哪几份本案的模板，能去掉；要覆盖的先说明。
+function saveView(c, redraw) {
+  const ask = async (args) => {
+    const r = await call('my_flow', { case: c.name, ...args });
+    if (!r) return;
+    shown.save = r.save ?? null;
+    $('view').replaceChildren(...caseView(r.case));
+  };
+  const s = shown.save;
+  const drop = button('不存了', () => { shown.save = null; redraw(); });
+  const back = c.source?.kind === '我的' && !c.source.gone;
+  if (!s) {
+    return el('div', { className: 'panel' }, el('div', { className: 'dim', textContent: '存下来，以后的案件也能用。图连同模板都存，进度、当事人不带。' }),
+      back ? button(`存回「${c.source.name}」`, () => ask({ action: 'save_back' })) : '',
+      field('流程名称，写案件类型，如：个人破产', '流程名称', '另存为我的流程', (name) => {
+        if (!c.flows.includes(name)) return ask({ action: 'save_as', name });
+        shown.save = { taken: name };
+        redraw();
+      }));
+  }
+  if (s.taken) return el('div', { className: 'panel' }, el('div', { textContent: `已有叫「${s.taken}」的流程。换个名称，或者覆盖它？` }), el('div', { className: 'row wrap' }, button('覆盖它', () => ask({ action: 'save_as', name: s.taken, replace: true })), drop));
+  const boxes = s.carry.map((x) => ({ x, box: el('input', { type: 'checkbox', checked: !x.doubt, ariaLabel: `带上《${x.title}》的模板` }) }));
+  return el('div', { className: 'panel' }, el('div', { className: 'name', textContent: s.action === 'save_back' ? `存回「${s.name}」` : `另存为我的流程「${s.name}」` }),
+    s.replace ? el('div', { className: 'dim', textContent: '会覆盖现在的那版，原来的留底。用它的其他案件，以后出文书也用新的模板。' }) : '',
+    boxes.length ? el('div', { className: 'dim', textContent: '带上这几份本案的模板，只给这个当事人用的去掉勾：' }) : '',
+    ...boxes.map(({ x, box }) => el('label', { className: 'row' }, box, el('div', { className: 'grow' }, `《${x.title}》`, el('div', { className: x.doubt ? 'dim ask' : 'dim', textContent: [x.file, x.doubt].filter(Boolean).join('，') })))),
+    el('div', { className: 'row wrap' }, sure(button('存下来', () => ask({ action: s.action, ...(s.action === 'save_as' && { name: s.name }), ...(s.replace && { replace: true }), carry: boxes.filter((b) => b.box.checked).map((b) => b.x.id), confirm: true }), 'main')), drop));
+}
+function removedView(c, edit) {
+  if (!c.removed) return '';
+  return el('div', { className: 'panel' }, el('div', { className: 'name', textContent: '已移除' }),
+    el('div', { className: 'dim', textContent: '从图上删掉的文书。不算进度，也不当后面文书的依据。' }),
+    ...c.removed.map((n) => el('div', { className: 'row fact' },
+      el('div', { className: 'grow' }, n.title, el('div', { className: 'dim', textContent: `原在「${n.module}」 · ${n.file ? (n.state === 'todo' ? `Word 找不到了：${n.file}` : `Word 在 ${n.file}`) : '在别处办好的'}` })),
+      actor(n)('恢复', () => edit('restore', n.module, n.title, { id: n.id })))));
+}
+// 编辑流程时的一个阶段：点阶段名那一行，展开这个阶段和它的小表，再点收起；每个空当都能加节点。
+const stageKey = (title) => `阶段 ${title}`;
+async function renameStage(from, to, set) {
+  shown.open.add(to);
+  shown.at = stageKey(to);
+  if (!await set({ name: to })) shown.at = stageKey(from); // 没改成，还开着原来那个
+}
+function editStage(c, m, edit, redraw) {
+  const key = stageKey(m.title);
+  const [open, at] = [shown.open.has(m.title), shown.at === key];
+  const act = actor(m);
+  const set = (props) => edit('set', m.title, null, props);
+  const head = button('', () => { shown.open[at ? 'delete' : 'add'](m.title); shown.at = at ? '' : key; redraw(); }, 'row node stage');
+  head.setAttribute('aria-label', key);
+  head.setAttribute('aria-expanded', at);
+  head.append(m.title, el('span', { className: 'dim', textContent: `${m.nodes.length} 个节点` }));
+  const gap = (after) => {
+    const here = after?.id ?? key;
+    const add = (title, props) => { shown.gap = shown.same = ''; edit('add', m.title, title, { ...(after ? { after: after.id } : { first: true }), ...props }); };
+    const old = shown.gap === here && shown.same && c.removed?.findLast((x) => x.title === shown.same);
+    if (old) {
+      return el('div', { className: 'editbox' },
+        el('div', { textContent: `「已移除」里有一份同名的《${old.title}》${old.file ? `，Word 在 ${old.file}` : ''}。要接上它吗？` }),
+        el('div', { className: 'row wrap' }, button('接上原来那份', () => add(old.title, { reuse: true, old: old.id })), button('另起一份新的', () => add(old.title, { reuse: false })), button('不加了', () => { shown.gap = shown.same = ''; redraw(); })));
+    }
+    if (shown.gap === here) return field('新节点名称，就是文书名称', '新节点名称', '加在这里', (title) => {
+      if (!c.removed?.some((x) => x.title === title)) return add(title);
+      shown.same = title;
+      redraw();
+    });
+    const b = button('＋', () => { shown.gap = here; shown.same = ''; redraw(); [...document.querySelectorAll('input')].find((i) => i.ariaLabel === '新节点名称').focus(); }, 'ins');
+    b.setAttribute('aria-label', after ? `在《${after.title}》后面加节点` : `在「${m.title}」最前面加节点`);
     return b;
   };
-  const set = (props) => edit('set', m.title, n.title, props);
-  // 沙箱里不能弹确认框，所以删除要点两下。
-  const del = act('删', () => {
-    if (del.textContent === '删') del.textContent = '确认删除';
-    else edit('remove', m.title, n.title);
-  });
-  del.onblur = () => { del.textContent = '删'; };
-  const marks = [n.skip && '本案不需要', n.yellow && `标黄 ${n.yellow} 处`, n.state === 'done' && (n.elsewhere ? '已在别处完成' : STATE.done), n.from && '导入的成品', n.maybe && '可能已办好，等你确认', n.due && `要改：${n.due.join('；')}`, !n.skip && n.state === 'todo' && n.conditional && '有这种情形才出', n.choice && '选一份', n.lacks && `没认出：${n.lacks}`];
-  const tools = !editing ? (n.state === 'todo' ? [n.skip || n.maybe ? '' : act('出这份', () => ask(c, m, n), 'write')] : [
-    n.elsewhere ? '' : act('打开', () => call('open_document', { case: c.name, module: m.title, title: n.title }, `已打开《${n.title}》`), 'open'),
-    n.state === 'draft' || n.due ? act('更新', () => tell(`「${c.name}」更新《${n.title}》，${[...(n.due ?? []), n.yellow && '黄色处能填的填上'].filter(Boolean).join('，')}。${GO}`), 'update') : '',
-  ]) : [
-    n.state !== 'todo' ? act('改回未出', () => set({ state: 'todo' }))
-      : n.skip ? act('恢复', () => set({ skip: false }))
-        : n.conditional ? act('本案有', () => set({ conditional: false }))
-          : act('不需要', () => set({ skip: true })),
-    n.state === 'todo' && !n.skip && !n.maybe ? act('已办好', () => set({ state: 'done' })) : '',
-    del];
-  const off = n.skip || (n.conditional && n.state === 'todo');
-  return el('div', { className: `row node${off ? ' off' : ''}` },
-    n.ready ? goMark(isNext(c, m, n)) : el('i', { className: `dot ${n.state}`, title: STATE[n.state] ?? '' }),
-    el('div', { className: 'grow' }, n.title,
-      el('div', { className: 'dim', textContent: marks.filter(Boolean).join(' · ') }),
-      n.deadline ? el('div', { className: 'dim', textContent: `期限：${n.deadline}` }) : ''),
-    ...tools);
+  return el('div', { className: 'panel' }, head,
+    at ? el('div', { className: 'editbox' },
+      ...part('阶段名称', field('', '阶段名称', '改名', (name) => name !== m.title && renameStage(m.title, name, set), m.title)),
+      ...part('位置', ...arrows(act, c.modules, m, set)),
+      ...part('删除', twice(act, m.nodes.length ? m.nodes.map((n) => doomed(n, c)).join('\n') : '这个阶段是空的。', () => edit('remove', m.title, null, { confirm: true })))) : '',
+    ...(open ? [gap(), ...m.nodes.flatMap((n) => [editNode(c, m, n, edit, redraw), gap(n)])] : []));
+}
+// 编辑流程时的一行：点一下就地展开成小表，再点收起。改动点了就生效。
+function editNode(c, m, n, edit, redraw) {
+  const open = shown.at === n.id;
+  const act = actor(n);
+  const set = (props) => edit('set', m.title, n.title, { id: n.id, ...props });
+  const head = button('', () => { shown.at = open ? '' : n.id; redraw(); }, `row node${faded(n)}`);
+  head.setAttribute('aria-label', n.title);
+  head.setAttribute('aria-expanded', open);
+  head.append(dot(n), nodeText(n));
+  if (!open) return head;
+  const others = c.modules.filter((x) => x !== m);
+  const groups = [...new Set(m.nodes.map((x) => x.choice).filter(Boolean))];
+  const toggle = (text, key) => {
+    const b = act(text, () => set({ [key]: !n[key] }));
+    b.setAttribute('aria-pressed', !!n[key]);
+    return b;
+  };
+  const toPage = button(tplLine(n.template), () => toTemplate(c, n), 'into grow');
+  toPage.setAttribute('aria-label', `模板 ${n.title}`);
+  const name = field('', '节点名称', '改名', (text) => text !== n.title && set({ name: text }), n.title);
+  return el('div', {}, head, el('div', { className: 'editbox' },
+    el('div', { className: 'dim', textContent: '名称' }), name,
+    ...part('位置', ...arrows(act, m.nodes, n, set), others.length ? menu('挪到别的阶段', others.map((x) => act(`挪到「${x.title}」`, () => { shown.open.add(x.title); set({ to: x.title }); }))) : ''),
+    ...part('标记', toggle('有这种情形才出', 'conditional'), c.flow || (n.state !== 'todo' && !n.skip) ? '' : toggle('本案不需要', 'skip'),
+      n.choice ? act(`移出「${n.choice}」这一组`, () => set({ choice: '' })) : menu('几份里选一份', [
+        ...groups.map((g) => act(`和「${g}」一组`, () => set({ choice: g }))),
+        field('给这一组起个名，同组的写同一个', '组名', '算一组', (choice) => set({ choice }))])),
+    ...part('模板', toPage),
+    ...part('期限，照原文写，不算日期', field('如：自受理之日起 25 日内（企业破产法第十四条）', '期限原文', '存', (deadline) => set({ deadline }), n.deadline)),
+    ...part('进度', c.flow ? '' : n.state !== 'todo' ? act('改回未出', () => set({ state: 'todo' })) : n.skip || n.maybe ? '' : act('已办好', () => set({ state: 'done' }))),
+    ...part('删除', twice(act, doomed(n, c), () => edit('remove', m.title, n.title, { id: n.id, confirm: true })))));
 }
 
 // 办到一半的案件：认出来的成品，确认了才算完成。没有就不出现。
@@ -376,7 +734,7 @@ function claimsView(c) {
     ...all.filter((x) => !x.sure).map((x) => el('div', { className: 'fact' },
       el('div', { className: 'row' }, el('div', { className: 'grow', textContent: `《${x.n.title}》${x.n.maybe.length > 1 ? '有几个版本，选一个' : '是这份吗'}` }), no(x)),
       ...x.n.maybe.map((f) => button(`用「${about(f, x.n)}」`, () => set(x.m, x.n, { state: 'done', file: f.path }, `已确认《${x.n.title}》`), 'pick')))),
-    el('div', { className: 'dim fact', textContent: '确认后复制进「文书」，原来的文件不动。认错了，点齿轮「编辑节点」，再点那份的「改回未出」。' }));
+    el('div', { className: 'dim fact', textContent: '确认后复制进「文书」，原来的文件不动。认错了，点齿轮「编辑流程」，再点那份，里面有「改回未出」。' }));
 }
 
 // 几处说法不一致、写好的文书正好用到的，点一个就定，程序直接改好那份 Word。没有就不出现。
@@ -386,8 +744,53 @@ function asksView(c) {
   return el('div', { className: 'panel' },
     el('div', { className: 'ask', textContent: `要你定的 ${asks.length} 处` }),
     ...asks.map((a) => el('div', { className: 'fact' }, el('div', { className: 'dim', textContent: `《${a.title}》${a.name}` }),
-      ...a.options.map((o) => button(`用「${o.value}」（${o.source}）`, () => call('case_overview', { case: c.name, decide: [{ name: a.name, value: o.value }] }, `已定：${a.name}`), 'pick')))),
+      a.several ? button('都对，不止一个', () => call('case_overview', { case: c.name, decide: [{ name: a.name, several: true }] }, `已定：${a.name}都对`), 'pick') : '',
+      ...a.options.map((o) => {
+        const go = () => call('case_overview', { case: c.name, decide: [{ name: a.name, value: o.value, ...(a.several && { only: true }) }] }, `已定：${a.name}`);
+        const text = `用「${o.value}」（${o.source}）`;
+        // 几个都写在文书里的，点了会改掉另外几个，先说清楚
+        const rest = a.options.filter((x) => x !== o).map((x) => `「${x.value}」`).join('');
+        return a.several ? twice((label, onclick) => button(label, onclick, 'pick'), `文书里的${rest}也会改成「${o.value}」。本来就有几个的，点「都对，不止一个」。`, go, [text, `都改成「${o.value}」`, '不改']) : button(text, go, 'pick');
+      }))),
     el('div', { className: 'dim', textContent: '点之前先关掉那份 Word；开着时点了，关掉再点一次。不点也行，直接在 Word 里改好、去掉黄色。' }));
+}
+
+// 律所信息里的人，每个案件第一次用到时问一次：下一份要用，或点了要用到他们的那份。
+const asksPeople = (c, title, m) => !!c.askPeople && c.modules.some((x) => (!m || x === m) && x.nodes.some((n) => n.askPeople && n.title === title));
+function holdFor(c, title) {
+  shown.people = true;
+  $('view').replaceChildren(...caseView(c));
+  note(`《${title}》要写到人，先在上面勾选本案用哪几位`);
+}
+function peopleView(c) {
+  if (!c.askPeople || !(shown.people || c.next?.titles.some((t) => asksPeople(c, t)))) return '';
+  const groups = c.askPeople.map(({ key, item, people }) => ({ key, item, people: people.map((p) => {
+    const name = `${item} ${p.name}`;
+    const box = el('input', { type: 'checkbox', checked: !shown.without.has(name), ariaLabel: name });
+    box.onchange = () => shown.without[box.checked ? 'delete' : 'add'](name);
+    return { p, box };
+  }) }));
+  const pick = () => Object.fromEntries(groups.map(({ key, people }) => [key, people.filter((x) => x.box.checked).map((x) => x.p)]));
+  return el('div', { className: 'panel' },
+    el('div', { className: 'ask', textContent: '本案沿用这几位吗' }),
+    ...groups.map(({ item, people }) => el('div', { className: 'fact' }, el('div', { className: 'dim', textContent: item }),
+      ...people.map(({ p, box }) => el('label', { className: 'tick' }, box, [p.name, p.phone].filter(Boolean).join(' '))))),
+    el('div', { className: 'dim', textContent: '接下来的文书要写到。不用的去掉勾，只问这一次；要换别人，在对话里说。' }),
+    button('就这几位', () => call('case_overview', { case: c.name, people: pick() }, '已记下，可以出文书了'), 'main'));
+}
+// 律所信息里还空着，律师在本案定过或在 Word 里补过的。
+function firmOffers(c) {
+  if (!c.offers) return '';
+  return el('div', { className: 'panel' },
+    el('div', { className: 'ask', textContent: '以后的案件都用这个吗' }),
+    ...c.offers.map(({ item, value }) => {
+      const answer = (label, use, said) => {
+        const b = button(label, () => call('case_overview', { case: c.name, always: [{ item, use }] }, said));
+        b.setAttribute('aria-label', `${label} ${item}`);
+        return b;
+      };
+      return el('div', { className: 'row fact' }, el('div', { className: 'grow' }, el('div', { className: 'dim', textContent: item }), value), answer('都用', true, `已记进律所信息：${item}`), answer('只用在本案', false, '好，不再问'));
+    }));
 }
 
 // 导入的文件在本机试着打开过没有、读到了什么。已导入、能读、模型用过是三回事，这里只说前两样。
@@ -403,7 +806,7 @@ function filesView(c) {
       c.list ? el('div', { className: 'dim file', textContent: '「能读」是在本机试着打开过，不花额度。模型写文书时才去读用得上的。' }) : ''));
   d.ontoggle = () => {
     if (d.open === !!c.list) return;
-    current = { case: c.name, ...(d.open && { files: true }) };
+    current = { name: 'progress', arguments: { case: c.name, ...(d.open && { files: true }) } };
     refresh();
   };
   return el('div', { className: 'line' }, d);
@@ -440,33 +843,70 @@ function scansView(c) {
     c.scans === '本地优先' && sent ? el('div', { textContent: `已交给模型看图的：${sent}` }) : '');
 }
 
+// 编辑流程时，案件和我的流程共用的几样
+const editOf = (c) => (action, module, title, props = {}) => call('edit_node', { ...subject(c), action, ...(module && { module }), ...(title && { title }), ...props });
+// 一次给一批模板：入口在编辑页下面，对照是单独一页。都是工具直接做，不发话。
+const batchDoor = (c) => el('div', { className: 'panel' }, el('div', { textContent: '一次给一批模板' }), el('div', { className: 'dim', textContent: '文件夹、.zip 或几份 Word 的完整路径；几份的，每个路径加引号。按名称对到各份文书，先给你看，确认了才换。' }),
+  field('如 D:\\模板', '一批模板的位置', '对照', (path) => call('template', { ...subject(c), sources: path.match(/["“][^"“”]+["”]/g)?.map((x) => x.slice(1, -1)) ?? [path] })));
+function batchView(c, b) {
+  const rows = [];
+  const line = (text, className = 'dim') => el('div', { className: `${className} path`, textContent: text });
+  const named = (x) => (x.module ? `${x.module}/${x.title}` : x.title);
+  const row = (x, chosen) => {
+    const choice = el('select', { ariaLabel: `${x.file} 给哪份用` }, el('option', { value: '', textContent: '不用' }), ...b.nodes.map((n) => el('option', { value: n.id, textContent: named(n) })));
+    choice.value = chosen ? x.id : '';
+    rows.push({ file: x.file, choice });
+    const yes = !chosen && x.id ? button(`是《${named(x)}》`, () => { choice.value = x.id; }, 'pick') : '';
+    if (yes) yes.setAttribute('aria-label', `${x.file} 是《${named(x)}》`);
+    return el('div', { className: 'node' }, line(x.file, ''), ...x.lines.map((l) => line(l.text, l.warn ? 'ask' : 'dim')), x.only ? line(x.only) : '', yes, choice);
+  };
+  const part = (title, list, draw) => (list.length ? el('div', { className: 'panel form' }, el('div', { className: 'name', textContent: `${title}（${list.length}）` }), ...list.map(draw)) : '');
+  const use = (where) => () => call('template', { ...subject(c), sources: b.sources, use: where, match: rows.filter((x) => x.choice.value).map((x) => ({ file: x.file, id: x.choice.value })) });
+  return [
+    el('div', { className: 'row head' }, button('‹ 编辑流程', () => (c.flow ? call('my_flow', subject(c)) : call('progress', subject(c))))),
+    part('对上的', b.matched, (x) => row(x, true)),
+    part('拿不准，你点了才算', b.unsure, (x) => row(x)),
+    part('没对上', b.none, (x) => row(x)),
+    part('像是办过的成品', b.finished, (x) => (c.flow ? el('div', { className: 'node' }, line(x.file, ''), line('里面有旧案的内容，请单独换那一份，先清掉再存。', 'ask')) : row(x))),
+    part('用不了的', b.bad, (x) => el('div', { className: 'node' }, line(x.file, ''), line(x.why, 'ask'))),
+    b.others ? line(`另有 ${b.others} 个不是 Word，没有看。`) : '',
+    el('div', { className: 'panel' }, el('div', { className: 'row wrap' }, ...(c.flow ? [button('换上选好的', use('以后都用'), 'main')] : [button('只用在本案', use('本案'), 'main'), b.always ? button('以后都用这些', use('以后都用')) : ''])), line('现在还什么都没换。已出的文书不变。')),
+  ];
+}
+const addStage = (edit) => el('div', { className: 'panel' }, field('新阶段名称，加在最后', '新阶段名称', '加阶段', (title) => { shown.open.add(title); edit('add', title); }));
+function undoButton(c) {
+  const b = button(`撤销（${c.undo}）`, () => editOf(c)('undo'));
+  b.setAttribute('aria-label', '撤销');
+  return b;
+}
 function caseView(c) {
-  if (shown.name !== c.name || shown.graph !== c.modules.length > 0) shown = { name: c.name, graph: c.modules.length > 0, open: new Set([c.next?.module]), editing: false, adding: false };
+  if (shown.name !== c.name || shown.graph !== (c.modules.length > 0 || !!c.removed)) shown = newShown(c.name, c.modules.length > 0 || !!c.removed, [c.next?.module]);
   const { editing, adding } = shown;
-  const flip = (key) => { shown[key] = !shown[key]; note(); $('view').replaceChildren(...caseView(c)); };
-  const toggle = () => flip('editing');
-  const edit = (action, module, title, props = {}) => call('edit_node', { case: c.name, action, module, title, ...props },
-    `${{ add: '已加上', remove: '已删去', set: '已改好' }[action]}《${title}》`);
+  const redraw = () => { note(); $('view').replaceChildren(...caseView(c)); };
+  const flip = (key) => { shown[key] = !shown[key]; redraw(); };
+  const toggle = () => { shown.at = shown.gap = ''; flip('editing'); };
+  const edit = editOf(c);
   const add = async (sources) => {
     shown.adding = false; // 加好后收起；没成功就留着，好改路径
     if (!await bring(c.name, sources)) shown.adding = true;
   };
   const choose = c.next?.titles.length > 1;
-  const step = (title) => c.modules.some((m) => m.title === c.next.module && m.nodes.some((n) => n.title === title && n.maybe)) ? note(`《${title}》可能已经写过了，先在上面确认是不是`) : tell(`「${c.name}」下一步，出《${title}》。${GO}`);
+  const step = (title) => asksPeople(c, title, c.modules.find((m) => m.title === c.next.module)) ? holdFor(c, title) : c.modules.some((m) => m.title === c.next.module && m.nodes.some((n) => n.title === title && n.maybe)) ? note(`《${title}》可能已经写过了，先在上面确认是不是`) : tell(`「${c.name}」下一步，出《${title}》。${GO}`);
   // 有一段展开着，就是「全部折叠」；全收起了，变成「全部展开」。只改开合，不重画，焦点和填了一半的字都还在。
   const anyOpen = () => c.modules.some((m) => shown.open.has(m.title));
   const fold = iconButton('collapse', '全部折叠', () => {
     const all = !anyOpen();
     shown.open = new Set(all ? c.modules.map((m) => m.title) : []);
+    if (editing) return redraw();
     for (const d of stages) d.open = all;
     paint();
   }, 'end');
   const paint = () => label(fold, ...(anyOpen() ? ['collapse', '全部折叠'] : ['expand', '全部展开']));
   const stages = c.modules.map((m) => {
+    if (editing) return editStage(c, m, edit, redraw);
     const d = el('details', { className: 'panel', open: shown.open.has(m.title) },
       el('summary', {}, m.title, el('span', { className: 'dim', textContent: `${m.nodes.length} 个节点` }), tally(m.nodes)),
-      ...m.nodes.map((n) => nodeView(c, m, n, edit)),
-      editing ? field('新节点名称', `在「${m.title}」加节点`, '＋ 加节点', (title) => edit('add', m.title, title)) : '');
+      ...m.nodes.map((n) => nodeView(c, m, n, redraw)));
     d.ontoggle = () => { shown.open[d.open ? 'add' : 'delete'](m.title); paint(); };
     return d;
   });
@@ -475,13 +915,13 @@ function caseView(c) {
     el('div', { className: 'row head' },
       button('‹ 全部案件', () => call('progress', {})),
       el('span', { className: 'grow' }),
-      ...(editing ? [button('完成', toggle, 'main')] : [
+      ...(editing ? [c.undo ? undoButton(c) : '', button('完成', toggle, 'main')] : [
         iconButton('files', adding ? '收起' : '添加文件', () => { flip('adding'); if (shown.adding) document.querySelectorAll('input')[0].focus(); }, c.modules.length ? '' : 'end'),
-        c.modules.length ? iconButton('gear', '编辑节点', toggle) : '',
+        c.modules.length || c.removed ? iconButton('gear', '编辑流程', toggle) : '',
         c.next && !choose ? button('下一步', () => step(c.next.titles[0]), 'main') : '',
       ])),
     el('div', { className: 'panel' },
-      el('div', { className: 'name', textContent: c.name }), editing ? '' : knownView(c), c.total ? bar(c) : '', upcoming(c),
+      el('div', { className: 'name', textContent: c.name }), c.source ? el('div', { className: 'dim', textContent: `流程来自${c.source.kind === '自带' ? '自带的' : '我的流程'}「${c.source.name}」${c.source.gone ? '，找不到了' : ''}` }) : c.modules.length ? el('div', { className: 'dim', textContent: '流程没有来源，只在本案' }) : '', editing ? '' : knownView(c), c.total ? bar(c) : '', upcoming(c),
       ...(choose ? c.next.titles.map((t) => button(`出《${t}》`, () => step(t), 'pick')) : [])),
     adding && !editing ? el('div', { className: 'panel' },
       el('div', { textContent: '添加文件' }),
@@ -494,45 +934,64 @@ function caseView(c) {
     editing ? '' : filesView(c),
     shown.trouble ? el('div', { className: 'panel trouble', textContent: shown.trouble }) : '',
     editing ? '' : claimsView(c),
+    editing ? '' : peopleView(c),
     editing ? '' : asksView(c),
+    editing ? '' : firmOffers(c),
     c.waiting && !editing ? el('div', { className: 'panel' },
       el('div', { textContent: `待分类 ${c.files.待分类} 个` }),
       el('div', { className: 'dim path', textContent: c.waiting.join('、') + (c.files.待分类 > c.waiting.length ? ' 等' : '') }),
       el('div', { className: 'dim', textContent: '写文书时会顺手分好，不用管。' }),
       button('现在就分类', () => sortOut(c), 'pick')) : '',
-    ...(c.modules.length ? [] : [el('div', { className: 'panel' },
-      el('div', { textContent: '选一张节点图' }),
-      ...c.graphs.map((g) => button(g, () => call('load_graph', { case: c.name, graph: g }, `已载入「${g}」`), 'pick')),
+    ...(c.modules.length || editing ? [] : [el('div', { className: 'panel' },
+      el('div', { textContent: '选一张流程图' }),
+      ...[['我的流程', c.flows], ['自带的', c.graphs]].flatMap(([title, list]) => (list.length ? [el('div', { className: 'dim', textContent: title }), ...list.map((g) => button(g, () => call('load_graph', { case: c.name, graph: g }, `已载入「${g}」`), 'pick'))] : [])),
       el('div', { className: 'dim', textContent: '没有合适的，就在对话里说明办案流程，或给手册、空白模板、阿尔法流程网页的路径，由模型来建。' }))]),
     c.modules.length ? el('div', { className: 'line sect' }, '文书', el('span', { className: 'dim', textContent: `要出 ${c.total} 份` }), tally(c.modules.flatMap((m) => m.nodes), '现在能出 '), fold) : '',
     ...stages,
-    editing ? el('div', { className: 'panel' }, field('图的名称，如：个人破产', '存下节点图的名称', '存下这张图，下次再用',
-      (name) => call('load_graph', { case: c.name, save_as: name }, `已存为「${name}」`))) : '',
+    editing ? removedView(c, edit) : '',
+    editing && c.source ? resetView(c, edit) : '',
+    editing ? addStage(edit) : '',
+    editing ? batchDoor(c) : '',
+    editing ? saveView(c, redraw) : '',
   ];
 }
 
-const sight = (data) => JSON.stringify([data?.case, data?.cases, data?.broken, data?.removed]); // 只比案件，附带的话不算
+const sight = (data) => JSON.stringify([data?.case, data?.cases, data?.broken, data?.removed, data?.firm, data?.template, data?.flowCount, data?.library, data?.flow, data?.batch, data?.pack, data?.unpack]); // 只比画出来的，附带的话不算
 function show(result) {
   const data = result?.structuredContent;
   creating = false;
   if (data?.case) managing = false;
-  current = data?.case ? { case: data.case.name, ...(data.case.list && { files: true }) } : {};
+  current = data?.library || (data?.flow && !data.template) ? { name: 'my_flow', arguments: data.flow ? { flow: data.flow.id ?? data.flow.name } : {} } : data?.firm ? { name: 'firm_info', arguments: {} } : data?.template ? { name: 'template', arguments: { ...subject(data.flow ?? data.case), id: data.template.id, ...(data.template.check && { file: data.template.check.from }), ...(data.template.past && { file: data.template.from, use: '以后都用', old: data.template.past.map(({ text, is }) => ({ text, is })) }) } } : { name: 'progress', arguments: data?.case ? { case: data.case.name, ...(data.case.list && { files: true }) } : {} };
+  if (data?.batch || data?.pack || data?.unpack) current = null; // 对照、导出、导入这几页不刷新：要重新读一遍那一批，也会冲掉选好的
   drawn = sight(data);
   if (data?.cases) $('view').replaceChildren(...listView(data));
+  else if (data?.unpack) $('view').replaceChildren(...unpackView(data.unpack));
+  else if (data?.pack) $('view').replaceChildren(...packView(data.pack));
+  else if (data?.batch) $('view').replaceChildren(...batchView(data.flow ?? data.case, data.batch));
+  else if (data?.template) $('view').replaceChildren(...templateView(data.flow ?? data.case, data.template));
+  else if (data?.flow) $('view').replaceChildren(...flowView(data.flow));
   else if (data?.case) $('view').replaceChildren(...caseView(data.case));
+  else if (data?.library) $('view').replaceChildren(...libraryView(data.library));
+  else if (data?.firm) $('view').replaceChildren(...firmView(data.firm));
   else note(result?.content?.[0]?.text ?? '没有收到案件数据', true);
   if (data?.case?.reading.left && !following) follow(); // 后台还在试读
 }
 
 // 不做常驻的定时刷新：鼠标在面板上动、窗口回到前台时取一次；替用户说了话以后跟一阵，见 follow。
+// 填到一半、问到一半的时候不刷新。
+const halfway = () => [...document.querySelectorAll('input')].some((i) => (i.type !== 'checkbox' && i.value !== i.defaultValue) || i === document.activeElement) || [...document.querySelectorAll('button')].some((b) => b.sure);
 async function refresh() {
-  if (closed || busy || refreshing || creating || document.hidden || [...document.querySelectorAll('input')].some((i) => i.value || i === document.activeElement)) return;
+  if (!current || closed || busy || refreshing || creating || document.hidden || halfway()) return;
   refreshing = true;
   const asked = current;
   try {
-    const result = await request('tools/call', { name: 'progress', arguments: asked });
-    if (!result?.structuredContent || busy || asked !== current) return;
-    if (sight(result.structuredContent) !== drawn) { show(result); note(); }
+    const result = await request('tools/call', asked);
+    if (busy || asked !== current || halfway()) return;
+    // 正看着的那个节点、那张流程在别处删掉了，退回上一页
+    const up = { template: () => (asked.arguments.flow ? { name: 'my_flow', arguments: { flow: asked.arguments.flow } } : { name: 'progress', arguments: { case: asked.arguments.case } }), my_flow: () => ({ name: 'my_flow', arguments: {} }) }[asked.name];
+    if (result?.isError && up && Object.keys(asked.arguments).length) { refreshing = false; current = up(); return await refresh(); }
+    if (!result?.structuredContent) return;
+    if (sight(result.structuredContent) !== drawn) { show(result); note(result.structuredContent.said); }
   } catch { /* 取不到就留着原来的画面 */ } finally {
     refreshing = false;
   }

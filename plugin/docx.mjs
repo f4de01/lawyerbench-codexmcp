@@ -184,20 +184,48 @@ function setYellow(r, on) {
   const at = pr.kids.findIndex((k) => AFTER.includes(k.tag));
   pr.kids.splice(at < 0 ? pr.kids.length : at, 0, h);
 }
-function yellowRanges(p) {
+// 这一段里连着的、符合 test 的字，从哪到哪。
+function ranges(p, test) {
   const out = [];
   for (const { r, s, e } of runs(p)) {
-    if (e === s || !isYellow(r)) continue;
+    if (e === s || !test(r)) continue;
     if (out.at(-1)?.[1] === s) out.at(-1)[1] = e;
     else out.push([s, e]);
   }
   return out;
 }
+const yellowRanges = (p) => ranges(p, isYellow);
 
 // 占位的形状，先匹配到的赢，所以长的在前。
 const SLOT = /X+年X+月X*日?|（20X{1,2}）|20XX|【[^】\n]*】|X{2,}|×{2,}|＿{2,}|_{3,}|(?<![A-Za-z])X(?=[家元名人份次个件笔项户万亿])/g;
-// 页眉页脚里的一串下划线是分隔线，不是占位
-const slots = (p) => [...textOf(p).matchAll(SLOT)].filter((m) => !/^[_＿]/.test(m[0]) || !marginOf(p)).map((m) => ({ s: m.index, e: m.index + m[0].length, text: m[0] }));
+// 没写的年月日。年份写了一半的、只空着「日」的也算；「出生 年 月 日」是栏目名，不算。
+const GAP = '[ \\t\\u00a0\\u2002\\u2003\\u3000]';
+const DATE = new RegExp(`(?<year>(?<!\\d)(?:20|19)\\d{0,2}|二[〇○零][〇○零一二三四五六七八九]{0,2})?(?<gap>${GAP}*)年(?:${GAP}+|${GAP}*\\d{1,2})月${GAP}+日`, 'g');
+const underlined = (r) => !['none', undefined].includes(attr(kid(kid(r, 'w:rPr') ?? el(''), 'w:u'), 'w:val'));
+function blanks(p, text) {
+  const lines = ranges(p, underlined);
+  const dates = [...text.matchAll(DATE)].flatMap(({ index, 0: all, groups: { year, gap } }) => {
+    const [s, e, to] = [index, index + all.length, index + (year ?? '').length + gap.length];
+    if (year) return [[s, e]];
+    if (/生\s*$/.test(text.slice(0, to)) || (!gap && to)) return [];
+    // 「年」前面画着线的，连线一起；没画线的，只算贴着「年」的几个，前面多半是排版用的，或是另一处空
+    const line = lines.findLast(([from]) => from < to);
+    return [[line?.[1] >= to ? Math.max(s, line[0]) : Math.max(s, to - 4, line?.[1] ?? 0), e]];
+  });
+  // 带下划线的空白：整段线都空着，或和字画在同一条线上、空得够长
+  const empty = lines.flatMap(([from, to]) => {
+    const part = text.slice(from, to);
+    return /^(\s{2,}|\t)$/.test(part) ? [[from, to]] : [...part.matchAll(/\s{4,}/g)].map((m) => [from + m.index, from + m.index + m[0].length]);
+  });
+  return [...dates, ...empty.filter(([s, e]) => !dates.some(([a, b]) => a < e && s < b))];
+}
+// blank 是没写字的空白。页眉页脚里的空白和一串下划线是分隔线，不是占位。
+function slots(p) {
+  const text = textOf(p);
+  const marked = [...text.matchAll(SLOT)].map((m) => ({ s: m.index, e: m.index + m[0].length, text: m[0] }));
+  if (marginOf(p)) return marked.filter((x) => !/^[_＿]/.test(x.text));
+  return [...marked, ...blanks(p, text).map(([s, e]) => ({ s, e, text: text.slice(s, e), blank: true }))].sort((x, y) => x.s - y.s);
+}
 const covered = (ranges, s, e) => ranges.some(([a, b]) => a <= s && e <= b);
 
 // ---- 表格 ----
@@ -219,6 +247,12 @@ function place(p, tables) {
   const label = `表${tables.indexOf(tbl) + 1} 行${kids(tbl, 'w:tr').indexOf(tr) + 1} 格${n + 1}`;
   const wide = span(tc);
   return { tc, label, column: wide > 1 ? `[跨第${first}-${first + wide - 1}列] ` : first !== n + 1 ? `[在第${first}列] ` : '' };
+}
+
+// 空着的格子，认它的第一段。并在上一行的、放着图的不算。
+function hollow(p) {
+  const tc = ancestor(p, 'w:tc');
+  return !!tc && !merged(tc) && all(tc, 'w:p')[0] === p && !['w:drawing', 'w:pict'].some((t) => all(tc, t).length) && !all(tc, 'w:p').some(textOf);
 }
 
 // ---- 打开、列清单、存 ----
@@ -282,8 +316,14 @@ export function listing(doc) {
     return `p${i} ${marginOf(p) && `[${marginOf(p)}] `}${where ? `[${where.label}] ${where.column}` : ''}${tag}${mark(text, slots(p), yellowRanges(p)).replaceAll('\n', '⏎')}`; // 一段一行
   }).join('\n');
 }
+// 有几处要填的空，连同空着的格子。
+export const countBlanks = (doc) => countSlots(doc) + paragraphs(doc).filter((p) => !marginOf(p) && hollow(p)).length;
+// 不算空格子：办过的文书里，表格也常有空着的备注栏。
+export const countSlots = (doc) => paragraphs(doc).reduce((sum, p) => sum + slots(p).length, 0);
 // 一段一行，黄色处用 ⟪⟫ 标出。页眉页脚的注明。
 export const rows = (doc) => paragraphs(doc).map((p) => `${marginOf(p) && `${marginOf(p)}：`}${mark(textOf(p), [], yellowRanges(p)).replaceAll('\n', '⏎')}`);
+// 只要字，没有标记。
+export const plainRows = (doc) => paragraphs(doc).map(textOf);
 // 和上面一一对应：表格里的格子写明是哪一行，三列以上的再写哪一列，如「负责人 · 电话」；其余是空串。
 export const labels = (doc) => paragraphs(doc).map((p) => {
   const tc = ancestor(p, 'w:tc');
@@ -375,8 +415,8 @@ function settled(root) {
 }
 
 // 作者、最后修改人这些不带进文书。
-export function saveDocx(doc) {
-  const now = new Date().toISOString().replace(/\.\d+/, '');
+export function saveDocx(doc, when = new Date()) {
+  const now = when.toISOString().replace(/\.\d+/, '');
   const files = new Map(doc.files);
   files.set('word/document.xml', Buffer.from(write(doc.root)));
   for (const { path, root } of doc.margins) files.set(path, Buffer.from(write(root)));
@@ -489,11 +529,12 @@ const OPS = ['fill', 'replace', 'delete', 'highlight', 'unhighlight', 'insert', 
 
 /**
  * 施加一组改动，位置一律是改之前清单上的编号。不合法就整件不改，把毛病一次说全。
- * fresh：以空白模板为底。没填的占位和空格子由这里标黄，要留白的空格子写 leave。
+ * fresh：以空白模板为底。没填的占位和空格子由这里标黄，要留白的空格子、留给别人手写的横线和日期写 leave。
  * 否则是改已出的文书：不在黄色处的改动要带 asked（律师点名）。
  * 填了就去黄，没把握的写 highlight: true。
+ * handwritten：底稿里没写字的空白都是留给收件人手写的，不标黄。
  */
-export function applyEdits(doc, edits, fresh) {
+export function applyEdits(doc, edits, fresh, handwritten) {
   const ps = paragraphs(doc);
   const tables = all(doc.body, 'w:tbl');
   const faults = new Set();
@@ -573,11 +614,7 @@ export function applyEdits(doc, edits, fresh) {
   }
   if (faults.size) throw new Error(`有 ${faults.size} 处写得不对，一处都没有改：\n${[...faults].slice(0, 20).join('\n')}`);
 
-  const empty = !fresh ? [] : ps.filter((p, i) => {
-    const tc = ancestor(p, 'w:tc');
-    return tc && !left.has(i) && !plans.has(i) && !removed.has(i) && !merged(tc) && all(tc, 'w:p')[0] === p
-      && !all(tc, 'w:drawing').length && !all(tc, 'w:pict').length && !all(tc, 'w:p').some((x) => textOf(x) || plans.has(ps.indexOf(x)));
-  });
+  const empty = !fresh ? [] : ps.filter((p, i) => hollow(p) && !left.has(i) && !removed.has(i) && !all(ancestor(p, 'w:tc'), 'w:p').some((x) => plans.has(ps.indexOf(x))));
   for (const [i, list] of plans) {
     // 先标记（字数不变），再从后往前改字；一处自己写的黄不黄，盖过外面的标记
     for (const x of list.filter((y) => y.value === null).sort((a, b) => a.yellow - b.yellow)) change(ps[i], x.s, x.e, null, x.yellow);
@@ -609,7 +646,9 @@ export function applyEdits(doc, edits, fresh) {
   [...rows.keys()].forEach(drop);
   const touched = new Set([...plans.keys()].map((i) => ps[i]));
   inserts.forEach(({ make }) => (make.tag === 'w:p' ? [make] : all(make, 'w:p')).forEach((p) => touched.add(p)));
-  markSlots(fresh ? paragraphs(doc) : [...touched]);
+  // 说了留白的段，只放过等人手写的空白和横线，XX 照标；改已出的文书时，还没标黄的空白是上次就留着的
+  const byHand = new Set([...left].map((i) => ps[i]));
+  markSlots(fresh ? paragraphs(doc) : [...touched], (p, x) => !(x.blank && (!fresh || handwritten)) && !(byHand.has(p) && (x.blank || /^[_＿]/.test(x.text))));
 }
 
 // 文本框改了，备用的那份就过时了，去掉
@@ -640,17 +679,18 @@ export function settle(doc, olds, value, find) {
   return count;
 }
 
-// 别处写的 Word：没填的占位标黄，回标了几处。等着手签的那条线不算。
+// 别处写的 Word：没填的占位标黄，回标了几处。等着手签的线、盖章时手写的日期不算。
 export function markBlanks(doc) {
   const ps = paragraphs(doc);
-  return markSlots(ps, (p, s) => !/(签字|签名|签章|盖章|签收)[^。]{0,8}$/.test(textOf(p).slice(0, s)));
+  return markSlots(ps, (p, x) => !/(签字|签名|签章|盖章|签收)[^。]{0,8}$/.test(textOf(p).slice(0, x.s).replace(/\s/g, '')) && !(x.blank && textOf(p).trim() === x.text.trim()));
 }
 function markSlots(ps, wanted = () => true) {
   let count = 0;
   for (const p of ps) {
-    for (const { s, e } of slots(p)) {
-      const plain = !runs(p).some((x) => x.e > s && x.s < e && x.r.kids.some((k) => k.tag && !PLAIN.includes(k.tag)));
-      if (!plain || covered(yellowRanges(p), s, e) || !wanted(p, s)) continue;
+    for (const x of slots(p)) {
+      const { s, e } = x;
+      const plain = !runs(p).some((y) => y.e > s && y.s < e && y.r.kids.some((k) => k.tag && !PLAIN.includes(k.tag)));
+      if (!plain || covered(yellowRanges(p), s, e) || !wanted(p, x)) continue;
       change(p, s, e, null, true);
       count++;
     }
@@ -682,4 +722,44 @@ export function compose(doc, draft) {
   if (!made.length) throw new Error('draft 是空的');
   doc.body.kids = [...made, ...doc.body.kids.filter((k) => k.tag === 'w:sectPr')];
   markSlots(made);
+}
+
+// ---- 清空旧案内容 ----
+
+// 脚注、尾注不算正文，列清单时不管；清旧内容时一处都不能漏。
+const notesOf = (doc) => [...doc.files.keys()].filter((path) => /^word\/(footnotes|endnotes)\.xml$/.test(path)).map((path) => ({ path, root: xmlOf(doc.files, path) }));
+export const everyRow = (doc) => [...plainRows(doc), ...notesOf(doc).flatMap(({ root }) => all(root, 'w:p').map(textOf))].filter((x) => x.trim());
+// 不在段落里、翻正文看不到的字：图片说明、水印、链接提示、图表。
+const IN_TAGS = /(\s(?:descr|title|alt|string|w:tooltip|w:name|w:anchor)="|<w:(?:alias|tag)\s+w:val=")([^"]*)"/g;
+const IN_DRAWINGS = /(<(?:a:t|c:v)(?:\s[^>]*)?>)([^<]*)/g;
+const LINKS = /<Relationship\s[^>]*TargetMode="External"[^>]*>/g;
+const plainly = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+export const hiddenRows = (doc) => [...doc.files].filter(([path]) => /\.(xml|rels)$/.test(path) && !/(styles|fontTable|theme\d*|numbering|settings)\.xml$/.test(path)).flatMap(([path, buf]) => {
+  const text = buf.toString('utf8');
+  const links = [...text.matchAll(LINKS)].map(([tag]) => { try { return decodeURI(tag); } catch { return tag; } });
+  return [...[...text.matchAll(IN_TAGS), ...text.matchAll(IN_DRAWINGS)].map(([, , value]) => value), ...links, ...(path.startsWith('customXml/') ? text.split(/<[^>]+>/) : [])].map(plainly);
+}).filter((x) => x.trim());
+const escaped = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// 把 list 里的 { text, blank } 都换成 blank：正文、页眉页脚、脚注，文本框的备用那份，图片说明、水印、图表和链接里的也算。回新的 Word、哪几样清不掉（多半拆在两段里）、脚注里有没有清过。
+export function blankOut(doc, list, find) {
+  const pairs = [...list].sort((a, b) => b.text.length - a.text.length);
+  const notes = notesOf(doc);
+  for (const root of [doc.root, ...doc.margins.map((m) => m.root), ...notes.map((x) => x.root)]) {
+    for (const p of all(root, 'w:p')) for (const { text, blank } of pairs) for (const [s, e] of find(textOf(p), text).reverse()) change(p, s, e, blank);
+  }
+  const noted = notes.some(({ root }) => all(root, 'w:p').some((p) => pairs.some(({ blank }) => textOf(p).includes(blank))));
+  for (const { path, root } of notes) doc.files.set(path, Buffer.from(write(root)));
+  const files = unzip(saveDocx(doc));
+  const swap = (s) => pairs.reduce((now, { text, blank }) => now.replaceAll(escaped(text), escaped(blank)), s);
+  let words = '';
+  for (const [path, buf] of files) {
+    if (!/\.(xml|rels)$/.test(path)) continue;
+    const text = buf.toString('utf8')
+      .replace(IN_TAGS, (_, key, value) => `${key}${swap(value)}"`)
+      .replace(IN_DRAWINGS, (_, tag, value) => tag + swap(value))
+      .replace(LINKS, (tag) => pairs.reduce((now, { text: old }) => now.replaceAll(escaped(old), '').replaceAll(encodeURI(old), ''), tag));
+    files.set(path, Buffer.from(text));
+    words += `${text.replace(/<\/w:p>/g, '\n').replace(/<[^>]+>/g, '')}\n`;
+  }
+  return { buf: zip(files), noted, stuck: pairs.filter(({ text }) => find(words, text).length).map((x) => x.text) };
 }
