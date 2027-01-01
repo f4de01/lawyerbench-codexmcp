@@ -1,11 +1,11 @@
 // 办到一半的案件：导入的材料里，哪些是图上某一份的成品。模型认出来先记着，律师确认了才算完成。
 // 成品复制进「文书」，材料里那份不动；认错了改回未出，材料照旧。
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, extname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename, extname, join } from 'node:path';
 import { markBlanks, openDocx, rows, saveDocx, yellowList } from './docx.mjs';
 import { allFiles, filesIn } from './evidence.mjs';
 import { fixPath } from './names.mjs';
-import { DOCS, docFile, fileName, keepWritten, moveInto, nfc, shelve } from './store.mjs';
+import { DOCS, docFile, fileFor, keepWritten, nfc, replaceDoc } from './store.mjs';
 
 const nodesOf = (c) => c.modules.flatMap((m) => m.nodes.map((n) => ({ m, n })));
 
@@ -48,14 +48,14 @@ export function propose(c, m, node, { path, note, unsure }) {
     { path: f.name, ...(nfc(note) && { note: nfc(note).slice(0, 60) }), ...(left && { left }), ...(unsure === true && { unsure: true }) }];
 }
 // 只有一个版本、又没有疑问的，才能一次全部确认。
-export const clear = (n) => n.maybe?.length === 1 && !n.maybe[0].left && !n.maybe[0].unsure;
+const clear = (n) => n.maybe?.length === 1 && !n.maybe[0].left && !n.maybe[0].unsure;
 
 // 律师确认了。Word 里还空着的地方标黄，和工作台自己写的一样，处理完才算完成。
 export function claim(c, m, node, path) {
   if (node.state !== 'todo') throw new Error(`《${node.title}》已经有了。要换，先改回未出`);
   guard(m, node);
   const f = material(c, path);
-  const file = [DOCS, fileName(m.title), `${fileName(node.title)}${extname(f.name).toLowerCase()}`].join('/');
+  const file = fileFor(c, m, node, extname(f.name).toLowerCase());
   if (!docFile(file)) throw new Error(`${f.name} 不是 Word、PDF 或图片，不能当成品`);
   let body = readFileSync(f.path);
   let lines;
@@ -65,11 +65,7 @@ export function claim(c, m, node, path) {
     lines = rows(doc);
   }
   const target = join(c.folder, ...file.split('/'));
-  mkdirSync(dirname(target), { recursive: true });
-  if (existsSync(target) && !readFileSync(target).equals(body)) shelve(c, m, node, target);
-  const tmp = join(dirname(target), `.${process.pid}.tmp`);
-  writeFileSync(tmp, body);
-  moveInto(tmp, target);
+  replaceDoc(c, m, node, target, body);
   if (lines) keepWritten(c.folder, file, lines); // 以后看得出律师又改了哪里
   reset(node);
   delete node.skip;
@@ -89,7 +85,7 @@ export function claimAll(c) {
   return done;
 }
 function reset(node) {
-  for (const key of ['file', 'from', 'hash', 'on', 'used', 'maybe', 'elsewhere']) delete node[key];
+  for (const key of ['file', 'from', 'hash', 'on', 'used', 'wrote', 'filled', 'maybe', 'elsewhere']) delete node[key];
 }
 // 没有文件，律师说在别处办好了。
 export function elsewhere(m, node) {

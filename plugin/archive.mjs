@@ -33,15 +33,16 @@ function extract(path, { method, packed, size, crc, at }) {
   return data;
 }
 
-// 回包里的文件：{ name, size, crc, write(写到哪) }。name 用 / 分隔，乱码已改好，也去掉了 .. 这类往外跳的。
-export function openZip(path) {
+// 回包里的文件：{ name, size, crc, read(), write(写到哪) }。name 用 / 分隔，乱码已改好，也去掉了 .. 这类往外跳的。
+// strict 是别人给的流程包：名称原样给；有往外跳的、快捷链接，整个不收。
+export function openZip(path, strict) {
   const { size: total } = statSync(path);
   const tail = slice(path, Math.max(0, total - 65557), Math.min(total, 65557));
   let end = tail.length - 22;
   while (end >= 0 && tail.readUInt32LE(end) !== 0x06054b50) end--;
   if (end < 0) throw new Error(`压缩包打不开，可能没下载完：${path}`);
   const [count, length, start] = [tail.readUInt16LE(end + 10), tail.readUInt32LE(end + 12), tail.readUInt32LE(end + 16)];
-  if (count === 0xffff || start === 0xffffffff) throw new Error(`压缩包太大，请先解压再导入文件夹：${path}`);
+  if (count === 0xffff || start === 0xffffffff) throw new Error(`压缩包太大，请先解压，再给文件夹：${path}`);
   const index = slice(path, start, length);
   const files = [];
   for (let i = 0, at = 0; i < count; i++) {
@@ -55,10 +56,14 @@ export function openZip(path) {
   }
   const unmarked = files.filter((f) => !f.marked);
   decodeNames(unmarked.map((f) => f.bytes)).forEach((name, i) => { unmarked[i].name = name; });
+  const rawOf = (f) => f.name ?? f.bytes.toString('utf8');
+  if (strict && files.some((f) => f.link)) throw new Error('里面有快捷方式');
+  const odd = strict && files.find((f) => /[\\:\0]|^\/|(^|\/)\.{1,2}(\/|$)/.test(rawOf(f)));
+  if (odd) throw new Error(`里面有往外写的路径「${rawOf(odd)}」`);
   return files.flatMap((f) => {
-    const name = fixPath((f.name ?? f.bytes.toString('utf8')).replaceAll('\\', '/')).split('/').filter((part) => !['', '.', '..'].includes(part)).join('/');
-    if (!name || f.link || /[\\/]$/.test(f.name ?? f.bytes.toString('utf8'))) return [];
-    if (f.locked) throw new Error(`压缩包加了密码，请先解压再导入：${path}`);
-    return [{ name, size: f.size, crc: f.crc, write: (to) => writeFileSync(to, extract(path, f)) }];
+    const name = (strict ? rawOf(f) : fixPath(rawOf(f).replaceAll('\\', '/'))).split('/').filter((part) => !['', '.', '..'].includes(part)).join('/');
+    if (!name || f.link || /[\\/]$/.test(rawOf(f))) return [];
+    if (f.locked) throw new Error(`压缩包加了密码，请先解压：${path}`);
+    return [{ name, size: f.size, crc: f.crc, read: () => extract(path, f), write: (to) => writeFileSync(to, extract(path, f)) }];
   });
 }

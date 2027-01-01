@@ -1,19 +1,23 @@
-// 案件、材料和节点图都是本机文件；这里只管读写，不管界面和协议。
+// 案件、材料和流程图都是本机文件；这里只管读写，不管界面和协议。
 import { createHash } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, rmdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { crc32, openZip } from './archive.mjs';
+import { docKey, identify, newId } from './builtin.mjs';
 import { labels, openDocx, rows, yellowList } from './docx.mjs';
 import { fixPath, isCut } from './names.mjs';
+import { onlyKnown } from './ready.mjs';
 import { trash } from './trash.mjs';
 
 const HOME = process.env.LAWYERBENCH_HOME || homedir();
-const CASES = join(HOME, '律师工作台'); // 新案件默认建在这里
-const LIST = join(HOME, '.lawyerbench', '案件列表.json'); // 只记各案件的文件夹路径
-const REMOVED = join(HOME, '.lawyerbench', '移走的案件.json'); // 从列表移走的，同样只记路径；案件文件夹不动
-const GRAPHS = join(HOME, '.lawyerbench', '节点图'); // 用户存下来重复用的图
-const SETTINGS = join(HOME, '.lawyerbench', '设置.json');
+export const CASES = join(HOME, '律师工作台'); // 新案件默认建在这里
+export const ROOT = join(HOME, '.lawyerbench'); // 全部案件共用的，在插件目录之外
+const LIST = join(ROOT, '案件列表.json'); // 只记各案件的文件夹路径
+const REMOVED = join(ROOT, '移走的案件.json'); // 从列表移走的，同样只记路径；案件文件夹不动
+export const OLD_GRAPHS = join(ROOT, '节点图'); // 0.4 存下来重复用的图，文件夹名不跟着改叫法
+const SETTINGS = join(ROOT, '设置.json');
+const FIRM = join(ROOT, '律所信息.json');
 const CASE_FILE = '案件.json';
 const OLD_FILE = '案件（换图前）.json';
 export const KINDS = ['材料', '模板', '指引'];
@@ -25,7 +29,7 @@ const COPIES = '.写出'; // 每份文书刚写出时的样子，用来看律师
 const OWN = [INBOX, ...KINDS, DOCS, SCANS, COPIES, CASE_FILE, OLD_FILE, 'AGENTS.md', 'CLAUDE.md'];
 
 export const nfc = (s) => String(s ?? '').normalize('NFC').trim();
-const readJson = (path) => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
+export const readJson = (path) => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -48,7 +52,7 @@ function rename(from, to) {
     }
   }
 }
-function writeJson(path, data) {
+export function writeJson(path, data) {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
@@ -57,7 +61,7 @@ function writeJson(path, data) {
 
 // 每个对话、每个子 agent 都有自己的服务进程，所以改文件前要在磁盘上占位，占到后再读。
 // 正常只占几毫秒；占了十秒还在，就是上一个进程中途没了。
-function locked(path, work) {
+export function locked(path, work, tries = 600) {
   mkdirSync(dirname(path), { recursive: true });
   const lock = join(dirname(path), `.${basename(path)}.lock`);
   for (let i = 0; ; i++) {
@@ -66,7 +70,7 @@ function locked(path, work) {
       break;
     } catch (e) {
       // Windows 上别人刚删掉占位时，会短暂报 EPERM
-      if (!['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i > 600) throw e;
+      if (!['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i > tries) throw e;
       try {
         if (Date.now() - statSync(lock).mtimeMs > 10000) rmSync(lock, { force: true });
       } catch { /* 刚好被放开了 */ }
@@ -80,9 +84,10 @@ function locked(path, work) {
   }
 }
 
+export const unquote = (s) => s.replace(/^(["'])(.*)\1$/, '$2').replace(/^[“‘](.*)[”’]$/, '$1');
 // 用户和模型给的路径可能带引号或 ~。服务自己的当前目录没有意义，所以只收完整路径。
-function fullPath(input) {
-  const path = String(input ?? '').trim().replace(/^(["'])(.*)\1$/, '$2').replace(/^~(?=$|[\\/])/, () => homedir());
+export function fullPath(input) {
+  const path = unquote(String(input ?? '').trim()).replace(/^~(?=$|[\\/])/, () => homedir());
   if (!isAbsolute(path)) throw new Error(`请给完整路径，不能是「${path}」`);
   return resolve(path);
 }
@@ -90,7 +95,7 @@ function fullPath(input) {
 // Windows 不许这些字符和名字，Mac 上也照办，文件夹才能两边拷来拷去。
 export function fileName(name) {
   const safe = nfc(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+|[. ]+$/g, '');
-  if (!safe) throw new Error('名称不能为空');
+  if (!safe) throw new Error(nfc(name) ? `「${nfc(name)}」里没有能做文件名的字` : '名称不能为空');
   return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(safe) ? `_${safe}` : safe;
 }
 
@@ -105,6 +110,26 @@ export function scanMode() {
 export function setScanMode(scans) {
   if (!SCAN_MODES.includes(scans)) throw new Error(`扫描件的读法只能是：${SCAN_MODES.join('、')}`);
   writeJson(SETTINGS, { scans });
+}
+// 律所信息填一次，以后的案件都能用。只有一套；空着的项不留。
+const person = (x) => {
+  const [name, phone] = [nfc(x?.name), nfc(x?.phone)];
+  if (!name && phone) throw new Error(`「${phone}」是谁的电话？写上姓名`);
+  return name && { name, ...(phone && { phone }) };
+};
+export const firmInfo = () => (existsSync(FIRM) ? readJson(FIRM) : {});
+export const setFirmInfo = (more) => locked(FIRM, () => saveFirm(more));
+// 只填还空着的，回填了哪几项。
+export const fillFirmInfo = (given) => locked(FIRM, () => {
+  const blank = Object.entries(given).filter(([key]) => !firmInfo()[key]);
+  saveFirm(Object.fromEntries(blank));
+  return blank.map(([key]) => key);
+});
+function saveFirm(more) {
+  const all = { ...firmInfo(), ...more };
+  const people = (list) => (list ?? []).map(person).filter(Boolean);
+  const firm = { name: nfc(all.name), address: nfc(all.address), phone: nfc(all.phone), postcode: nfc(all.postcode), lead: person(all.lead), members: people(all.members), contacts: people(all.contacts) };
+  writeJson(FIRM, Object.fromEntries(Object.entries(firm).filter(([, v]) => v?.length || v?.name)));
 }
 // 客户端自己能打开电脑上的文件，工作台拦不全，所以「只用本地」时每次都交代，也不说文件夹在哪。
 export const LOCAL_ONLY = '扫描件设的是「只用本地」：律师不让把图片交给模型。只用工作台给的文字，不要用看图、截图、命令行等别的办法打开案件里的图片和扫描件；看不清的请律师对照原件。';
@@ -148,12 +173,12 @@ const fromFacts = (facts) => facts.filter((f) => f.source?.startsWith('律师'))
   { name, value, on: /\d{4}-\d\d-\d\d/.exec(source)?.[0] ?? '', was: was.map((o) => o.value ?? o) }));
 
 // 一个案件读不出来，不影响其他案件。
-export function loadCases() {
+export function loadCases(list = folders()) {
   const cases = [];
   const broken = [];
-  for (const folder of folders()) {
+  for (const folder of list) {
     try {
-      const { name, modules, facts = [], notes = [], sources = [], decided = fromFacts(facts), ...rest } = readJson(join(folder, CASE_FILE));
+      const { name, modules, facts = [], notes = [], sources = [], decided = fromFacts(facts), ...rest } = identify(readJson(join(folder, CASE_FILE)));
       cases.push({ ...rest, name: nfc(name), folder, decided, notes, sources, modules: checkModules(modules, folder) });
     } catch (e) {
       broken.push({ folder, error: e.code === 'ENOENT' ? '找不到了，可能被移走或删除' : `${CASE_FILE} 读不出来：${e.message}` });
@@ -161,6 +186,9 @@ export function loadCases() {
   }
   return { cases, broken };
 }
+
+// 连同移走的：还能找回，改了它们要用的东西，也要顾到。
+export const everyCase = () => loadCases([...folders(), ...removed().filter((folder) => existsSync(join(folder, CASE_FILE)))]);
 
 // 移走的案件。文件夹已经不在的（多半是律师自己删了）不列。
 export const removedCases = () => removed().flatMap((folder) => {
@@ -185,8 +213,10 @@ export function findCase(name) {
 }
 
 // 节点的状态和标黄是照 Word 现算的，不存。
+// 0.4 的旧对话还开着时，会把它不认识的节点字段丢掉，案件这一层的留着。所以身份和模板在这一层再记一份，丢了照它补，见 identify。
 const saveCase = ({ folder, modules, ...rest }) => {
-  writeJson(join(folder, CASE_FILE), { version: 1, ...rest, modules: modules.map((m) => ({ ...m, nodes: m.nodes.map(({ state, yellow, ...n }) => n) })) });
+  const identity = Object.fromEntries(modules.flatMap((m) => m.nodes.map((n) => [`${m.title}|${n.title}`, { id: n.id, doc: n.doc, ...tplOf(n) }])));
+  writeJson(join(folder, CASE_FILE), { version: 1, ...rest, identity, modules: modules.map((m) => ({ ...m, nodes: m.nodes.map(({ state, yellow, ...n }) => n) })) });
   guide(folder, rest.name);
 };
 
@@ -211,14 +241,25 @@ function guide(folder, name) {
   }
 }
 
-export function updateCase(name, change) {
-  const { folder, name: exact } = findCase(name);
+let moves = []; // 这一次改了哪些文件名，见 follow
+export const updateCase = (name, change, tries) => updateIn(findCase(name).folder, change, tries);
+export function updateIn(folder, change, tries) {
   return locked(join(folder, CASE_FILE), () => {
-    const c = findCase(exact);
-    const result = change(c);
-    saveCase(c);
-    return result;
-  });
+    const { cases: [c], broken: [bad] } = loadCases([folder]);
+    if (!c) throw new Error(`${folder}：${bad.error}`);
+    moves = [];
+    try {
+      const result = change(c);
+      saveCase(c);
+      return result;
+    } catch (e) {
+      for (const [from, to] of moves.reverse()) { // 没存成的，文件名也退回去
+        mkdirSync(dirname(from), { recursive: true });
+        renameSync(to, from);
+      }
+      throw e;
+    }
+  }, tries);
 }
 
 // 换图会丢掉进度时，先把原来的留一份在旁边。
@@ -344,12 +385,29 @@ export const caseFiles = (c, kind) => {
 };
 export const countFiles = (c) => Object.fromEntries([...KINDS, INBOX].map((kind) => [kind, caseFiles(c, kind).length]).filter(([kind, n]) => n || kind !== INBOX));
 
-export const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
+const stamp = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString();
+export const today = () => stamp().slice(0, 10);
 // 要被换掉的那一版，收进「旧版」。
-export function shelve(c, m, node, path) {
+function shelve(c, m, node, path) {
   const old = join(c.folder, DOCS, '旧版', fileName(m.title), `${fileName(node.title)}（${stamp().slice(0, 19).replace('T', ' ').replaceAll(':', '')}）${extname(path)}`);
   mkdirSync(dirname(old), { recursive: true });
   copyFileSync(path, old);
+  return old;
+}
+// 换上新写的一版。没换成的，刚收的那份旧版也撤掉。
+export function replaceDoc(c, m, node, path, body) {
+  const had = existsSync(path);
+  if (had && !(statSync(path).mode & 0o200)) throw new Error(`《${node.title}》的文件是只读的，没有写。请律师在文件夹里右键这个文件，点「属性」，去掉「只读」，再来一次：${path}`);
+  mkdirSync(dirname(path), { recursive: true });
+  const old = had && !readFileSync(path).equals(body) && shelve(c, m, node, path);
+  try {
+    const tmp = join(dirname(path), `.${process.pid}.tmp`);
+    writeFileSync(tmp, body);
+    moveInto(tmp, path);
+  } catch (e) {
+    if (old) rmSync(old, { force: true });
+    throw e;
+  }
 }
 
 export const inside = (path, dir) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
@@ -359,7 +417,7 @@ const zipped = (path) => openZip(path).filter((e) => !e.name.split('/').some((pa
   .map((e) => ({ ...e, name: e.name.split('/').map((part) => fileName(part.replace(/^[. ]+$/, '_'))).join('/') }));
 
 // 来源可以是一个文件夹，也可以是几个文件、压缩包。乱码的名字改回正常的；正常的那个名字已经有了，就不去占。
-function listSources(c, inputs) {
+export function listSources(c, inputs) {
   const paths = [...new Set(inputs.map(fullPath))];
   const entries = paths.flatMap((source) => {
     if (!existsSync(source)) throw new Error(`找不到：${source}`);
@@ -367,7 +425,7 @@ function listSources(c, inputs) {
     if ([INBOX, ...KINDS].some((kind) => inside(source, join(c.folder, kind)))) throw new Error('这些文件已经在案件里了');
     if (!statSync(source).isDirectory()) {
       if (/\.zip$/i.test(source)) return zipped(source);
-      if (/\.(rar|7z|tar|gz|tgz)$/i.test(source)) throw new Error(`只能直接收 .zip，这个请先解压再导入：${source}`);
+      if (/\.(rar|7z|tar|gz|tgz)$/i.test(source)) throw new Error(`只能直接收 .zip，这个请先解压：${source}`);
       return [{ name: basename(source), path: source }];
     }
     // 案件文件夹本身也可以是来源（文件原本就放在里面），这时略过工作台自己的。
@@ -384,7 +442,7 @@ function listSources(c, inputs) {
   }
   const names = entries.map((e) => nfc(e.name));
   const twice = names.find((n, i) => names.indexOf(n) !== i);
-  if (twice) throw new Error(`几个来源里都有「${twice}」，请分开导入`);
+  if (twice) throw new Error(`几个来源里都有「${twice}」，请分开给`);
   return entries;
 }
 
@@ -469,21 +527,31 @@ function renameFiles(c, to) {
       }
       tidy(dirname(f.path), c.folder);
     }
-    done.moved.sort(([a], [b]) => b.length - a.length);
-    const follow = (e) => {
-      for (const [from, name] of done.moved) if (e.source?.includes(from)) return { ...e, source: e.source.replace(from, () => name) };
-      return e;
-    };
-    const renamed = new Map(done.moved);
-    const track = (path) => renamed.get(path) ?? path;
-    for (const n of now.modules.flatMap((m) => m.nodes)) {
-      if (n.from) n.from = track(n.from);
-      n.refused &&= n.refused.map(track);
-      n.maybe &&= n.maybe.map((x) => ({ ...x, path: track(x.path) }));
-      n.used &&= n.used.map((e) => ({ ...follow(e), ...(e.others && { others: e.others.map(follow) }), ...(e.was && { was: e.was.map(follow) }) }));
-    }
+    retrack(now, done.moved);
     return done;
   });
+}
+// 图上的，和删掉以后放进「已移除」的。c.removed 每项是 { module 原来的阶段, at 原来第几个, node }。
+export const everyNode = (c) => [...c.modules.flatMap((m) => m.nodes), ...(c.removed ?? []).map((x) => x.node)];
+export const pastNodes = (c) => (c.undo ?? []).flatMap((u) => u.modules.flatMap((m) => m.nodes)); // 撤销时要还回去的
+// 文件换了名字，记着它的地方跟着换。moved 是 [原名, 新名]。
+function retrack(c, moved) {
+  moved.sort(([a], [b]) => b.length - a.length);
+  const source = (e) => {
+    for (const [from, name] of moved) if (e.source?.includes(from)) return { ...e, source: e.source.replace(from, () => name) };
+    return e;
+  };
+  const renamed = new Map(moved);
+  const track = (path) => renamed.get(path) ?? path;
+  for (const n of [...everyNode(c), ...pastNodes(c)]) {
+    for (const key of ['from', 'tpl']) if (n[key]) n[key] = track(n[key]);
+    if (n.wrote) n.wrote.name = track(n.wrote.name);
+    if (n.tplKept) n.tplKept = { ...n.tplKept, tpl: track(n.tplKept.tpl) };
+    if (n.tplOld?.tpl) n.tplOld = { tpl: track(n.tplOld.tpl) };
+    for (const key of ['refused', 'tplPassed']) n[key] &&= n[key].map(track);
+    n.maybe &&= n.maybe.map((x) => ({ ...x, path: track(x.path) }));
+    n.used &&= n.used.map((e) => ({ ...source(e), ...(e.others && { others: e.others.map(source) }), ...(e.was && { was: e.was.map(source) }) }));
+  }
 }
 // 空了的子文件夹不留。
 function tidy(dir, top) {
@@ -606,7 +674,7 @@ export function sortFiles(c, sorted) {
   return done;
 }
 
-// ---- 节点图 ----
+// ---- 流程图 ----
 
 // 状态照 Word 现算：没有文件是 todo，还有黄色是 draft，没有黄色是 done。律师在 Word 里改完存盘，进度就跟着变。
 const seen = new Map();
@@ -643,15 +711,76 @@ export function keepWritten(folder, file, lines) {
   writeJson(copyPath(folder, file), lines);
   copies.delete(copyPath(folder, file));
 }
+
+// ---- 文书的文件名 ----
+
+const pathOf = (c, file) => join(c.folder, ...file.split('/'));
+// Word 开着时旁边有个 ~$ 开头的文件，名字长的会去掉开头一两个字。
+export const wordLock = (path) => [0, 1, 2].map((n) => join(dirname(path), `~$${basename(path).slice(n)}`)).find((x) => existsSync(x));
+// 这份文书该叫什么。名字被另一份占着的（「已移除」的也算），后面加（2）。taken 另给时，连它也避开。
+export function fileFor(c, m, node, ext, taken = () => false) {
+  const base = `${DOCS}/${fileName(m.title)}/${fileName(node.title)}`;
+  const owned = new Set(everyNode(c).filter((n) => n !== node && n.file).map((n) => n.file.toLowerCase()));
+  for (let i = 1; ; i++) {
+    const file = `${base}${i > 1 ? `（${i}）` : ''}${ext}`;
+    if (!owned.has(file.toLowerCase()) && !taken(file)) return file;
+  }
+}
+// 文件名和图上对不上的：改过名，当时 Word 正开着。free 是现在能改的。
+export const misnamed = (c) => c.modules.flatMap((m) => m.nodes.flatMap((n) => {
+  if (!docFile(n.file) || !existsSync(pathOf(c, n.file))) return [];
+  const same = (file) => file?.toLowerCase() === n.file.toLowerCase(); // 只改大小写的，Windows 上看着像已经有了
+  const to = fileFor(c, m, n, extname(n.file), (file) => !same(file) && existsSync(pathOf(c, file)));
+  // 以前的版本里，两份可能写进了同一个文件，不知道归谁，不动
+  if (everyNode(c).some((y) => y !== n && same(y.file))) return [];
+  return to === n.file ? [] : [{ n, to, free: !wordLock(pathOf(c, n.file)) }];
+}));
+// 写好的 Word 跟着节点改名、换文件夹，内容不动；刚写出时留的那份和别处记的出处一起跟着。占着的先不改，回还没跟上的。
+export function follow(c) {
+  const stuck = new Set();
+  // 一份让出名字以后，另一份可能才改得了，所以改一份看一遍
+  for (let next; (next = misnamed(c).find((x) => x.free && !stuck.has(x.n)));) {
+    const { n, to } = next;
+    const from = n.file;
+    const pairs = [[pathOf(c, from), pathOf(c, to)], [copyPath(c.folder, from), copyPath(c.folder, to)]].filter(([old]) => existsSync(old));
+    const done = [];
+    try {
+      for (const [old, now] of pairs) {
+        mkdirSync(dirname(now), { recursive: true });
+        renameSync(old, now);
+        done.push([old, now]);
+      }
+    } catch {
+      done.reverse().forEach(([old, now]) => renameSync(now, old));
+      stuck.add(n);
+      continue;
+    }
+    moves.push(...done);
+    for (const [old] of done) tidy(dirname(old), c.folder);
+    n.file = to;
+    retrack(c, [[from, to]]);
+  }
+  return misnamed(c).map((x) => x.n);
+}
+
 // Word 由工作台写，或律师办好了导入的；PDF、照片和旧的 .doc 只会是导入的成品。
 export const docFile = (file) => (/^文书\/[^\\]+\.(docx|doc|wps|pdf|jpe?g|png)$/.test(file ?? '') && !file.split('/').includes('..') ? file : null);
 
-export const writing = ({ file, from, hash, on, used }) => ({ file, from, hash, on, used });
+const writing = ({ file, from, hash, on, used, wrote, filled }) => ({ file, from, hash, on, used, wrote, filled });
+// 节点上和模板有关的几样，存、撤销、带进流程都一起走
+const TPL = ['tpl', 'tplPassed', 'tplOld', 'tplBase', 'tplKept'];
+export const tplOf = (n) => Object.fromEntries(TPL.filter((key) => n?.[key] && n[key].length !== 0).map((key) => [key, n[key]]));
 // 不靠文书的进度：elsewhere 是律师说在别处办好了，maybe 是认出来等律师确认的，refused 是律师说不是的。
-export const claiming = ({ elsewhere, maybe, refused }) => ({ ...(elsewhere === true && { elsewhere }), ...(maybe?.length && { maybe }), ...(refused?.length && { refused }) });
+const claiming = ({ elsewhere, maybe, refused }) => ({ ...(elsewhere === true && { elsewhere }), ...(maybe?.length && { maybe }), ...(refused?.length && { refused }) });
 const stateOf = (folder, n) => (n.elsewhere === true ? { state: 'done', yellow: [] } : docFile(n.file) ? progressOf(folder, n.file) : { state: 'todo', yellow: [] });
-// 图只留模块、节点、顺序、三种标记和期限原文；文书和进度只跟着案件走，这时才给 folder。
-// from 是成品从哪份材料来的，used 是这份文书的依据，hash 是写出时的 Word，on 是写出的时间。
+export const stateNow = (c, n) => ({ ...n, ...stateOf(c.folder, n) }); // 「已移除」的，载入案件时不算，用到再算
+// 没有身份的是新加的：名称和自带文书一样，就接上它的文书键。
+const identity = (n) => {
+  const doc = n?.id ? n.doc : docKey(nfc(n?.title));
+  return { id: n?.id ?? newId(), ...(doc && { doc }) };
+};
+// 图只留阶段、节点的身份和文书键、顺序、三种标记和期限原文；文书和进度只跟着案件走，这时才给 folder。
+// kinds 是律师自己加的节点要哪几种材料，见 ready.mjs。tpl 是这个节点指定用的空白模板（案件「模板」里的），tplPassed 是名称碰巧一样、不用的，tplOld 是换掉的上一份（空的是原来没用本案的），tplBase 是换成自己的时自带那份的样子，tplKept 是流程里去掉时替案件留的那份（见 saving.mjs），from 是成品从哪份材料来的，used 是这份文书的依据，hash 是写出时的 Word，on 是写出的时间，wrote 是写的时候这个节点用的模板，filled 是用新模板重写以前律师在旧那份里补的、改的字。
 export function checkModules(input, folder) {
   if (!Array.isArray(input)) throw new Error('modules 要是一个列表');
   const unique = (titles, where) => {
@@ -663,45 +792,22 @@ export function checkModules(input, folder) {
   const modules = input.map((m) => ({
     title: nfc(m?.title),
     nodes: (m?.nodes ?? []).map((n) => ({
+      ...identity(n),
       title: nfc(n?.title),
       ...(n?.conditional === true && { conditional: true }),
       ...(nfc(n?.choice) && { choice: nfc(n.choice) }),
       ...(folder && n?.skip === true && { skip: true }),
       ...(nfc(n?.deadline) && { deadline: nfc(n.deadline) }),
       ...(folder && docFile(n?.file) && writing(n)),
+      ...(folder && tplOf(n)),
+      ...(onlyKnown(n?.kinds).length && { kinds: onlyKnown(n.kinds) }),
+      ...(folder && n?.also && { also: n.also }),
       ...(folder && n && { ...claiming(n), ...stateOf(folder, n) }),
     })),
   }));
-  unique(modules.map((m) => m.title), '模块');
+  unique(modules.map((m) => m.title), '阶段');
   for (const m of modules) unique(m.nodes.map((n) => n.title), `「${m.title}」里的节点`);
   return modules;
-}
-
-const builtin = () => readJson(new URL('./graphs.json', import.meta.url));
-export function graphNames() {
-  const own = existsSync(GRAPHS)
-    ? readdirSync(GRAPHS).filter((f) => f.endsWith('.json') && !f.startsWith('.')).map((f) => nfc(f.slice(0, -5)))
-    : [];
-  return [...Object.keys(builtin()), ...own];
-}
-export function readGraph(name) {
-  const want = nfc(name);
-  const ready = builtin();
-  if (Object.hasOwn(ready, want)) return checkModules(ready[want]);
-  const path = want && join(GRAPHS, `${fileName(want)}.json`);
-  if (!path || !existsSync(path)) throw new Error(`没有叫「${want}」的图。现有：${graphNames().join('、')}`);
-  return checkModules(readJson(path));
-}
-export function writeGraph(name, modules, replace) {
-  const file = fileName(name);
-  if (Object.hasOwn(builtin(), file)) throw new Error(`「${file}」是自带的图，请换个名称`);
-  const path = join(GRAPHS, `${file}.json`);
-  if (existsSync(path)) {
-    if (!replace) throw new Error(`已有叫「${file}」的图。用户同意覆盖再带 replace，否则换个名称`);
-    copyFileSync(path, `${path}.旧`);
-  }
-  writeJson(path, checkModules(modules));
-  return file;
 }
 
 // ---- 阿尔法 ----

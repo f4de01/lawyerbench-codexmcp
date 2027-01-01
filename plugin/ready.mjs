@@ -13,7 +13,7 @@ const KNOWN = {
   管理人账户的开户材料: { title: /管理人[^。]{0,20}(账户|开户|账号)/, not: /开户函|申请/ },
   '交接笔录或清单': { title: /交接|接管(笔录|清单)|移交(笔录|清单|表)/ },
   工商档案或营业执照: { title: /营业执照|工商|信用信息公示|登记基本信息|章程/ },
-  '财产、账册或银行查询结果': { title: /不动产|车辆|流水|总对总|查控|财产(清单|查询|线索)|明细账|序时账|科目余额|资产负债表|审计报告|评估报告/ },
+  '财产、账册或银行查询结果': { title: /不动产|车辆|流水|总对总|查控|财产(清单|查询|线索|明细|负债)|资产(清单|明细|负债)|明细账|序时账|科目余额|审计报告|评估报告/ },
   '应收款或账册': { title: /应收|欠条|借条|对账单|明细账|序时账|科目余额|审计报告/ },
   '诉讼、保全或执行材料': { title: /民初|民终|执保|财保|\d执\d|执行(裁定|通知|案)|保全|查封|冻结|判决书|调解书|传票|仲裁(裁决|申请|通知)/ },
   '债权人线索（诉讼、账册或名单）': { title: /债权人(清单|名单|名册)|民初|民终|财保|执保|\d执\d|判决书|调解书|应付|明细账|序时账|科目余额|审计报告/ },
@@ -116,7 +116,7 @@ const LIQUIDATING = {
 };
 const NEED = new Map([...Object.entries(NEEDS).map(([k, v]) => [k, [...FIRST, ...v]]), ...Object.entries(LIQUIDATING).map(([k, v]) => [k, [...LIQUIDATION, ...v]])]);
 
-export const RULES = 1; // 上面的认法改了就加一，试读过的文件会重认
+export const RULES = 3; // 上面的认法改了就加一，试读过的文件会重认
 const tight = (s) => s.normalize('NFKC').replace(/\s/g, '');
 // 一份文件是哪几样材料。pages 是读到的每页的字，读不出的只看文件名。
 export function kindsOf(name, pages = []) {
@@ -128,11 +128,23 @@ export function kindsOf(name, pages = []) {
 // 还占着位的空白模板，没分类以前别当成材料。
 export const isBlank = (pages) => /[X×＊*]{2}|[X×]年[X×]月/i.test(tight(pages.join('')));
 
-// 每个还没出的节点还没认出什么：空的是现在就能出。图里自己加的、不认识的文书不判断。
-export function lacking(modules, kinds) {
-  const written = modules.flatMap((m) => m.nodes.filter((n) => n.state !== 'todo').map((n) => n.title));
-  const has = new Set([...kinds, ...written]);
-  return new Map(modules.flatMap((m) => m.nodes)
-    .filter((n) => n.state === 'todo' && !n.skip && !n.maybe && NEED.has(n.title))
-    .map((n) => [n, NEED.get(n.title).filter((x) => !x.split('/').some((y) => has.has(y))).map((x) => x.replace('/', '，或'))]));
+// 程序本来就知道要哪些材料的（自带的文书）。其余是律师自己加的，出过一次才知道，记在节点的 kinds 上：只是 KNOWN 里的几个名称，没有案件的内容。
+export const judged = (node) => NEED.has(node.doc);
+export const onlyKnown = (kinds) => (Array.isArray(kinds) ? kinds.filter((x) => Object.hasOwn(KNOWN, x)) : []);
+// 一份材料像好几种时记哪一种：合同、账册什么都沾边，有更具体的就记具体的。
+const BROAD = ['没履行完的合同', '财产、账册或银行查询结果'];
+export const closest = (kinds) => kinds.find((x) => !BROAD.includes(x)) ?? kinds[0];
+// 是不是破产、强制清算的流程：多半的节点是自带的文书。诉讼流程里碰巧有一份《和解协议》不算。
+export const isBankruptcy = (modules) => { const all = modules.flatMap((m) => m.nodes); return all.filter(judged).length * 2 > all.length; };
+const shown = (kind) => (kind === '没履行完的合同' ? '合同或协议' : kind); // 原来的叫法只合破产案件
+
+// 每个还没出的节点还没认出什么：空的是现在就能出，null 是没有判断。几份里选一份、已经出了一份的，其余不算。learned 取自己加的那些记着的种类，found 是认出来的材料，null 表示一份都没有。
+export function lacking(modules, found, learned) {
+  const written = modules.flatMap((m) => m.nodes.filter((n) => n.state !== 'todo').map((n) => n.doc ?? n.title));
+  const has = new Set([...(found ?? []), ...written]);
+  return new Map(modules.flatMap((m) => m.nodes.filter((n) => !n.choice || !m.nodes.some((x) => x.choice === n.choice && x.state !== 'todo')))
+    .filter((n) => n.state === 'todo' && !n.skip && !n.maybe)
+    .map((n) => [n, NEED.get(n.doc) ?? learned(n) ?? null])
+    .filter(([, need]) => !need || found)
+    .map(([n, need]) => [n, need && need.filter((x) => !x.split('/').some((y) => has.has(y))).map((x) => (judged(n) ? x.replace('/', '，或') : shown(x)))]));
 }
